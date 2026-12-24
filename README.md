@@ -91,7 +91,7 @@ print(ids[:16])
 
 ## Train and monitor a first run
 
-Open [the Colab notebook](notebooks/train_colab.ipynb) and select a GPU runtime,
+Upload [train_colab.ipynb](train_colab.ipynb) to Colab and select **Runtime → Run all**,
 or run the following from the repository root with Python 3.11+.
 
 ```bash
