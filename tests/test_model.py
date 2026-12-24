@@ -24,10 +24,10 @@ class ModelTests(unittest.TestCase):
         with torch.device("meta"):
             for path in CONFIGS.glob("*.yaml"):
                 model = LanguageModel(ModelConfig.from_yaml(path))
-                self.assertEqual(model.config.vocab_size, 128_256)
+                self.assertEqual(model.config.vocab_size, 129_280)
                 self.assertIs(model.embedding.weight, model.lm_head.weight)
                 if path.stem == "3b":
-                    self.assertEqual(model.parameter_count(), 3_239_987_528)
+                    self.assertEqual(model.parameter_count(), 3_242_608_968)
                     self.assertEqual(sum(isinstance(b.mixer, GatedDeltaNet) for b in model.layers), 21)
                     self.assertEqual(sum(isinstance(b.mixer, GatedGQA) for b in model.layers), 7)
 

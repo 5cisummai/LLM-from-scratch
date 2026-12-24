@@ -7,7 +7,7 @@ Our ML club is building a language model from random weights. We're aiming for a
 | Path | Contents |
 | --- | --- |
 | `llm/model/` | Transformer layers and model definition |
-| `llm/tokenizer/` | Meta Llama 3 encoding and decoding |
+| `llm/tokenizer/` | DeepSeek V4 encoding and decoding |
 | `llm/data/` | Filtering, deduplication, packing and data loaders |
 | `llm/training/` | Training loops, optimization, checkpointing and resume |
 | `llm/evaluation/` | Held-out loss and task evaluations |
@@ -68,8 +68,8 @@ or reset recurrent state. Start each independent sequence with a fresh cache.
 - Run `python -m unittest discover -s tests -v` for model checks.
 - Start with `configs/model/tiny.yaml`. Presets are independent, and each layer in the repeated pattern has its own weights. SwiGLU and pre-RMSNorm are fixed. Set `layer_pattern: [attention]` for the Transformer baseline.
 - Set `mtp.enabled: true` to add future prediction adapters. The loss adds the mean auxiliary cross-entropy times `loss_weight`. Head zero predicts t+2. Pass `return_mtp=True` for draft logits. Speculative verification is separate.
-- All presets inherit the same 128,256-token Llama 3 vocabulary from `llm/tokenizer`. Meta’s pinned `llama-models` package includes the tokenizer. No model weights or login are needed. Use `tokenizer.decode(tokens[1:-1])` to decode the example without its boundary tokens. Store token IDs as uint32, since uint16 cannot hold all IDs.
-- Preset filenames describe the original size targets. In particular, the 10m preset now has about 37M parameters due to the larger embedding table. Run the parameter counter for exact sizes.
+- All presets inherit the same 129,280-token DeepSeek V4 vocabulary from `llm/tokenizer`. The first call to `get_tokenizer()` downloads a pinned [DeepSeek V4 Flash tokenizer](https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash/blob/60d8d70770c6776ff598c94bb586a859a38244f1/tokenizer.json) into the Hugging Face cache. Subsequent runs can use it offline. Re-tokenize any data encoded with the previous vocabulary. No model weights or login are needed. Use `tokenizer.decode(tokens[1:-1])` to decode the example without its boundary tokens. Store token IDs as uint32, since uint16 cannot hold all IDs.
+- Preset filenames describe the original size targets. In particular, the 10m preset now has about 38M parameters due to the larger embedding table. Run the parameter counter for exact sizes.
 
 ### Backends and limits
 

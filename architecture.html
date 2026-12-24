@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hybrid decoder · Model architecture</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#15171c;background:#fff;font:16px/1.45 system-ui,sans-serif}
+main{max-width:1000px;margin:32px auto;padding:0 24px;display:grid;grid-template-columns:1fr 340px;gap:6%}
+aside{grid-column:2;grid-row:1;position:sticky;top:24px;align-self:start}
+figure{margin:0;grid-row:1;min-width:0}
+svg{display:block;width:100%;max-width:540px;margin:auto;font:700 18px Arial,sans-serif;text-anchor:middle}
+h1{font-size:35px;letter-spacing:-1.5px;line-height:1.1;margin:6px 0 24px}
+label,.kicker,h2{display:block;font:700 12px/1.5 ui-monospace,monospace;letter-spacing:1.4px;text-transform:uppercase}
+.kicker{color:#315fba}
+select{width:100%;font:600 17px system-ui;padding:12px;border:2px solid;border-radius:8px;background:white;color:inherit;margin:6px 0;cursor:pointer}
+select:focus-visible{outline:3px solid #689bf2;outline-offset:3px}
+a{color:#315fba;font:13px ui-monospace,monospace}
+dl{margin:20px 0 26px}
+dl div{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid #ddd;font-size:15px}
+dd{font-variant-numeric:tabular-nums;font-weight:650;margin:0}
+#strip{display:flex;gap:3px;margin:12px 0}
+#strip span,i{border:1px solid;border-radius:3px;background:#c7f4bb;border-color:#317129}
+#strip span{flex:1;height:25px}
+#strip span:nth-child(4n),i.pink{background:#f6c4ef;border-color:#972375}
+i{display:inline-block;width:12px;height:12px;margin-right:6px}
+p{font-size:14px;color:#484e58}
+#legend{display:flex;justify-content:space-between;font-size:14px}
+@media(max-width:760px){
+main{display:flex;flex-direction:column;margin:18px auto;padding:0 14px;gap:16px;max-width:550px}
+aside{display:contents}header{order:0;width:100%}figure{order:1}section{order:2;width:100%}
+h1{margin-bottom:12px;font-size:29px}
+}
+</style>
+<main>
+<aside>
+<header>
+<div class="kicker">LLM from scratch</div>
+<h1>Hybrid decoder</h1>
+<label for="variant">Model configuration</label>
+<select id="variant"></select>
+<a id="file"></a>
+</header>
+<section aria-live="polite">
+<dl id="specs"></dl>
+<h2>Layer sequence</h2>
+<div id="strip" aria-hidden="true"></div>
+<div id="legend"></div>
+<p id="summary"></p>
+<p>Each layer has its own weights. The embedding and LM head share one vocabulary matrix.</p>
+</section>
+</aside>
+<figure>
+<svg viewBox="0 0 500 860" role="img" aria-labelledby="description">
+<title id="description"></title>
+<defs>
+<marker id="arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0L6 3 0 6Z"/></marker>
+</defs>
+<g id="drawing"></g>
+</svg>
+</figure>
+</main>
+<script>
+// Snapshot of configs/model and parameter counts from the PyTorch meta device.
+// [width, feed-forward width, layers, context, query heads, KV heads, head dim, parameters]
+const presets = {
+  'tiny': [64, 160, 4, 128, 4, 2, 16, 8516824],
+  '10m': [224, 544, 12, 1024, 4, 1, 56, 37540456],
+  '100m': [768, 2304, 8, 2048, 12, 3, 64, 174393232],
+  '1b': [1536, 4608, 24, 4096, 12, 3, 128, 1098653616],
+  '2b': [2048, 6144, 28, 8192, 16, 4, 128, 2131322528],
+  '3b': [2560, 7680, 28, 8192, 20, 4, 128, 3242608968],
+  '4b': [2816, 7680, 32, 8192, 22, 2, 128, 4168863520]
+};
+const $ = id => document.getElementById(id);
+const fmt = n => n.toLocaleString('en-US');
+const label = key => key==='tiny' ? 'Tiny' : key.toUpperCase();
+for(const key of Object.keys(presets)){
+  $('variant').add(new Option('Hybrid '+label(key),key));
+}
+$('variant').value='3b';
+$('variant').onchange=render;
+function render(){
+  const key=$('variant').value;
+  const [width,ff,layers,context,heads,kv,dim,count]=presets[key];
+  const repeats=layers/4;
+  $('file').textContent=$('file').href='configs/model/'+key+'.yaml';
+  $('specs').innerHTML=Object.entries({
+    'Parameters':count,'Decoder layers':layers,'Hidden width':width,
+    'SwiGLU width':ff,'Context length':context,'Head dimension':dim,
+    'Vocabulary':129280
+  }).map(([name,n])=>`<div><dt>${name}</dt><dd>${fmt(n)}</dd></div>`).join('');
+  $('strip').innerHTML='<span></span>'.repeat(layers);
+  $('legend').innerHTML=`<span><i></i>${3*repeats} DeltaNet</span><span><i class="pink"></i>${repeats} Gated GQA</span>`;
+  $('summary').textContent=`Three Gated DeltaNet layers followed by one full attention layer, for ${repeats} four-layer ${repeats===1?'group':'groups'}.`;
+  $('description').textContent=`Hybrid ${label(key)}. ${$('summary').textContent} Each layer uses two pre-normalized residual connections and a SwiGLU feed-forward network.`;
+  let svg='';
+  function box(x,y,w,h,fill,stroke='#101010',r=8,b=2.5){
+    svg+=`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${fill}" stroke="${stroke}" stroke-width="${b}"/>`;
+  }
+  function text(x,y,value,size=18,color='#111',weight=700){
+    svg+=`<text x="${x}" y="${y}" fill="${color}" font-size="${size}" font-weight="${weight}">${value}</text>`;
+  }
+  function path(d,arrow=false){
+    svg+=`<path d="${d}" stroke="#111" stroke-width="2.6" fill="none" ${arrow?'marker-end="url(#arrow)"':''}/>`;
+  }
+  function down(y,end){path(`M250 ${y}V${end}`,true)}
+  function norm(y){box(145,y,210,32,'#f6f5ba');text(250,y+22,'RMSNorm',17)}
+  function residual(top,y){
+    path(`M250 ${top}H83Q71 ${top} 71 ${top+12}V${y-12}Q71 ${y} 83 ${y}H231`,true);
+    svg+=`<circle cx="250" cy="${y}" r="14" fill="white" stroke="black" stroke-width="2.5"/>`;
+    text(250,y+7,'+',23);
+  }
+  box(9,68,482,726,'#faf0dc','#ac7838',0,3);
+  ['Neural','networks','learn'].forEach((word,i)=>{
+    box(65+i*126,5,118,39,'#111');text(124+i*126,31,word,19,'white');
+  });
+  down(44,87);
+  box(52,89,396,56,'#68696b');
+  text(250,112,'Token embedding',20,'white');
+  text(250,133,'129,280 × '+fmt(width),16,'white',500);
+  for(let j=0;j<3;j++)for(let i=0;i<5;i++){
+    box(74+j*126+i*20,157,20,17,['#aaa','#eee','#555','#ccc','#888'][(i+2*j)%5],'#111',0,1.5);
+  }
+  down(145,155);down(175,218);
+  box(33,220,434,425,'#81adeb','#528ad8',9,2);
+  for(let i=Math.min(2,repeats-1);i>=0;i--)box(44+i*5,230+i*5,402,394,'white','#111',0,3);
+  box(33,186,106,30,'#235abc','#235abc',6);
+  text(86,207,repeats+'× group',16,'white');
+  text(250,255,'Decoder layer',20);
+  path('M250 264V289');
+  norm(289);
+  path('M250 321V333H168V347',true);path('M250 333H356V347',true);
+  box(92,350,153,80,'#c7f4bb','#317129');
+  box(279,350,153,80,'#f6c4ef','#972375');
+  text(168,369,'LAYERS 1–3',12,'#285c22');text(356,369,'LAYER 4',12,'#812064');
+  text(168,393,'Gated DeltaNet',17);text(356,393,'Gated GQA',17);
+  text(168,415,heads+' heads · NoPE',15,'#111',500);
+  text(356,415,heads+' Q / '+kv+' KV · RoPE',15,'#111',500);
+  text(262,396,'or',15,'#333',500);
+  path('M168 430V443H356V430');path('M250 443V455');
+  residual(272,469);
+  path('M250 483V506');
+  norm(506);down(538,552);
+  box(106,554,288,38,'#dc493b');
+  text(250,579,'SwiGLU · '+fmt(ff),18,'white');
+  path('M250 592V594');residual(494,608);
+  down(624,663);norm(665);down(697,717);
+  box(70,719,360,53,'#68696b');
+  text(250,742,'LM head',20,'white');text(250,762,fmt(width)+' × 129,280 · tied',15,'white',500);
+  down(772,812);
+  box(121,814,258,38,'#ded0ff','#663da6');
+  text(250,839,'Next-token logits',18);
+  $('drawing').innerHTML=svg;
+}
+render();
+</script>
+</html>

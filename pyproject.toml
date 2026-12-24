@@ -2,7 +2,7 @@
 name = "club-llm"
 version = "0.1.0"
 requires-python = ">=3.11"
-dependencies = ["torch>=2.5", "PyYAML>=6", "llama-models==0.3.0"]
+dependencies = ["torch>=2.5", "PyYAML>=6", "tokenizers>=0.22.2", "huggingface-hub>=0.34"]
 
 [project.optional-dependencies]
 cuda = ["flash-linear-attention>=0.4"]

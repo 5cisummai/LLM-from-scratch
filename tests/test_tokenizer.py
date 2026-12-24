@@ -8,10 +8,10 @@ from llm.tokenizer import get_tokenizer
 
 
 class TokenizerTests(unittest.TestCase):
-    def test_llama3(self):
+    def test_deepseek_v4(self):
         tokenizer = get_tokenizer()
         ids = tokenizer.encode("Hello, world!", bos=True, eos=True)
-        self.assertEqual(ids, [128000, 9906, 11, 1917, 0, 128001])
+        self.assertEqual(ids, [0, 19923, 14, 2058, 3, 1])
         text = "π ≈ 3.14\n你好 👋"
         self.assertEqual(tokenizer.decode(tokenizer.encode(text, bos=False, eos=False)), text)
 
