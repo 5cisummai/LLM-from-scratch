@@ -74,6 +74,39 @@ class TrainingTests(unittest.TestCase):
             "--log-every", "1", "--sample-tokens", "0", "--eval-batches", "1", *extra])
         train(args)
 
+    def test_compile_checkpoint_resume(self):
+        from dataclasses import replace
+        from llm.model import ModelConfig
+        small = replace(ModelConfig.from_yaml("configs/model/tiny.yaml"), vocab_size=128)
+        real_compile = torch.compile
+        with patch("llm.training.trainer.ModelConfig.from_yaml", return_value=small), \
+                patch("llm.training.trainer.VOCAB_SIZE", 128), \
+                patch("llm.training.trainer.torch.compile",
+                      side_effect=lambda model: real_compile(model, backend="eager")):
+            self.run_training("compiled", "--compile", "--stop-after", "2")
+            self.run_training("compiled", "--resume")
+        checkpoint = torch.load(self.root / "compiled/latest.pt", weights_only=True)
+        self.assertEqual(checkpoint["step"], 4)
+        self.assertIn("embedding.weight", checkpoint["model"])
+
+    def test_extend_and_resume_extended_schedule(self):
+        from dataclasses import replace
+        from llm.model import ModelConfig
+        small = replace(ModelConfig.from_yaml("configs/model/tiny.yaml"), vocab_size=128)
+        with patch("llm.training.trainer.ModelConfig.from_yaml", return_value=small), \
+                patch("llm.training.trainer.VOCAB_SIZE", 128):
+            self.run_training("extended")
+            before = torch.load(self.root / "extended/latest.pt", weights_only=True)
+            self.run_training("extended", "--resume", "--extend", "--steps", "7", "--stop-after", "6")
+            mid = torch.load(self.root / "extended/latest.pt", weights_only=True)
+            self.assertEqual(mid["schedule"]["start_step"], 4)
+            self.assertEqual(mid["schedule"]["start_lr"], before["optimizer"]["param_groups"][0]["lr"])
+            self.run_training("extended", "--resume", "--steps", "7")
+            final = torch.load(self.root / "extended/latest.pt", weights_only=True)
+            self.assertEqual(final["step"], 7)
+            self.assertEqual(final["schedule"], mid["schedule"])
+            self.assertAlmostEqual(final["optimizer"]["param_groups"][0]["lr"], 0.0001)
+
     def test_resume_and_events(self):
         # Keep this offline and avoid writing full-size optimizer states in tests.
         from dataclasses import replace

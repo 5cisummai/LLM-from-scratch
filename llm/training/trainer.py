@@ -103,7 +103,12 @@ def evaluate(model, data, args, writer, step):
 
 
 def update(model, optimizer, scaler, data, args, step):
-    lr = learning_rate(step, args.steps, args.warmup_steps, args.lr)
+    schedule = getattr(args, "schedule", None)
+    if schedule:
+        progress = (step - schedule["start_step"]) / (schedule["end_step"] - schedule["start_step"])
+        lr = schedule["end_lr"] + (schedule["start_lr"] - schedule["end_lr"]) * (1 + math.cos(math.pi * progress)) / 2
+    else:
+        lr = learning_rate(step, args.steps, args.warmup_steps, args.lr)
     for group in optimizer.param_groups:
         group["lr"] = lr
     # Key sampling to the optimizer update, independent of logging and validation.
@@ -132,11 +137,11 @@ def update(model, optimizer, scaler, data, args, step):
     raise FloatingPointError("Repeated FP16 overflow. Try --precision fp32")
 
 
-def save_checkpoint(path, step, settings, model, optimizer, scaler):
+def save_checkpoint(path, step, settings, model, optimizer, scaler, schedule=None):
     state = {
         "step": step, "settings": settings, "model": model.state_dict(),
         "optimizer": optimizer.state_dict(), "scaler": scaler.state_dict(),
-        "rng": torch.get_rng_state(),
+        "rng": torch.get_rng_state(), "schedule": schedule,
     }
     if settings["device"] == "cuda":
         state["cuda_rng"] = torch.cuda.get_rng_state()
@@ -145,11 +150,15 @@ def save_checkpoint(path, step, settings, model, optimizer, scaler):
     temp.replace(path)
 
 
-def restore(path, settings, model, optimizer, scaler, allow_backend_change=False):
+def restore(path, settings, model, optimizer, scaler, allow_backend_change=False, extend=False, return_state=False):
     state = torch.load(path, map_location="cpu", weights_only=True)
     previous = state["settings"]
     if allow_backend_change:
         previous = dict(previous, model=dict(previous["model"], backend=settings["model"]["backend"]))
+    if extend:
+        if settings["steps"] <= previous["steps"] or settings["steps"] <= state["step"]:
+            raise ValueError("Extension requires a total step target greater than the previous target and checkpoint step")
+        previous = dict(previous, steps=settings["steps"], warmup_steps=settings["warmup_steps"])
     if previous != settings:
         raise ValueError("Resume requires the same model, data manifest and training settings")
     model.load_state_dict(state["model"])
@@ -158,7 +167,7 @@ def restore(path, settings, model, optimizer, scaler, allow_backend_change=False
     torch.set_rng_state(state["rng"])
     if "cuda_rng" in state:
         torch.cuda.set_rng_state(state["cuda_rng"])
-    return state["step"]
+    return state if return_state else state["step"]
 
 
 def train(args):
@@ -183,7 +192,21 @@ def train(args):
         {"params": [p for p in model.parameters() if p.ndim < 2], "weight_decay": 0.0},
     ], lr=args.lr, betas=(0.9, 0.95), fused=args.device == "cuda")
     scaler = torch.amp.GradScaler("cuda", enabled=args.precision == "fp16")
-    start = restore(path, settings, model, optimizer, scaler, args.allow_backend_change) if args.resume else 0
+    if args.extend and not args.resume:
+        raise ValueError("--extend requires --resume")
+    state = restore(path, settings, model, optimizer, scaler, args.allow_backend_change,
+                    args.extend, return_state=True) if args.resume else None
+    start = state["step"] if state else 0
+    args.schedule = state.get("schedule") if state else None
+    if args.extend:
+        start_lr = optimizer.param_groups[0]["lr"]
+        args.schedule = {"start_step": start, "end_step": args.steps, "start_lr": start_lr,
+                         "end_lr": min(start_lr, args.lr * 0.1)}
+        print(f"Extended schedule from step {start} at lr {start_lr:.6g} to step {args.steps} "
+              f"at lr {args.schedule['end_lr']:.6g}", flush=True)
+    train_model = torch.compile(model) if args.compile else model
+    if args.compile:
+        print("torch.compile enabled. Initial steps may take longer while kernels compile.", flush=True)
     end = args.stop_after or args.steps
     if start >= end:
         raise ValueError(f"Already at step {start}. Check --stop-after and --steps")
@@ -207,7 +230,7 @@ def train(args):
         elapsed = loss_sum = count = 0
         for step in range(start + 1, end + 1):
             before = time.perf_counter()
-            loss, norm, lr = update(model, optimizer, scaler, data, args, step)
+            loss, norm, lr = update(train_model, optimizer, scaler, data, args, step)
             elapsed += time.perf_counter() - before
             loss_sum += loss
             count += 1
@@ -228,7 +251,7 @@ def train(args):
                 elapsed = loss_sum = count = 0
                 writer.flush()
             if step % args.save_every == 0 or step == end:
-                save_checkpoint(path, step, settings, model, optimizer, scaler)
+                save_checkpoint(path, step, settings, model, optimizer, scaler, args.schedule)
             if step % args.eval_every == 0 or step == end:
                 evaluate(model, data, args, writer, step)
                 writer.flush()

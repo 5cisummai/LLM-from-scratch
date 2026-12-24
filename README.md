@@ -197,3 +197,12 @@ and use BF16 autocast for the chunked recurrence. Full attention uses PyTorch SD
 with automatic kernel selection. Run the optional GPU parity test before scaling up.
 The model returns full vocabulary logits and grows the KV cache by concatenation.
 Profile memory and throughput before scheduling large runs. No weights are pretrained.
+
+### Extending a run
+
+Resume with the original settings and a higher total step target, for example
+--resume --extend --steps 100000. The new cosine schedule starts at the last
+saved learning rate and decays toward 10% of the original peak. If it already
+reached that floor, the rate stays constant. If interrupted, resume with the
+same total and omit --extend. Keep other settings unchanged. The notebook uses
+resume_run and extend_run. The checkpoint must be in persistent storage.

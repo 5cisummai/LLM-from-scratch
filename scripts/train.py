@@ -10,6 +10,7 @@ def parser():
     p.add_argument("--model", type=Path, default=Path("configs/model/tiny.yaml"))
     p.add_argument("--data", type=Path, default=Path("data/tokenized/1000000"))
     p.add_argument("--run-dir", type=Path, default=Path("runs/tiny"))
+    p.add_argument("--compile", action="store_true", help="Compile the training forward pass with torch.compile")
     p.add_argument("--backend", choices=["torch", "fla"], help="Override the model backend")
     p.add_argument("--allow-backend-change", action="store_true", help="Allow backend switch on resume after parity checks")
     p.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto")
@@ -31,6 +32,7 @@ def parser():
     p.add_argument("--prompt", default="The history of mathematics")
     p.add_argument("--sample-tokens", type=int, default=24, help="Zero disables generation")
     p.add_argument("--overfit", action="store_true", help="Reuse the first effective batch")
+    p.add_argument("--extend", action="store_true", help="Extend a resumed run to a higher total step target")
     p.add_argument("--resume", action="store_true", help="Continue run-dir/latest.pt")
     return p
 
