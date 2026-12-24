@@ -32,6 +32,8 @@ def parser():
     p.add_argument("--prompt", default="The history of mathematics")
     p.add_argument("--sample-tokens", type=int, default=24, help="Zero disables generation")
     p.add_argument("--overfit", action="store_true", help="Reuse the first effective batch")
+    p.add_argument("--allow-seq-len-change", action="store_true", help="Permit a different sequence length when resuming")
+    p.add_argument("--allow-batch-change", action="store_true", help="Permit a different batch size when resuming")
     p.add_argument("--extend", action="store_true", help="Extend a resumed run to a higher total step target")
     p.add_argument("--resume", action="store_true", help="Continue run-dir/latest.pt")
     return p

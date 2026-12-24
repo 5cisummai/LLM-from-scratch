@@ -137,11 +137,11 @@ def update(model, optimizer, scaler, data, args, step):
     raise FloatingPointError("Repeated FP16 overflow. Try --precision fp32")
 
 
-def save_checkpoint(path, step, settings, model, optimizer, scaler, schedule=None):
+def save_checkpoint(path, step, settings, model, optimizer, scaler, schedule=None, tokens_seen=None):
     state = {
         "step": step, "settings": settings, "model": model.state_dict(),
         "optimizer": optimizer.state_dict(), "scaler": scaler.state_dict(),
-        "rng": torch.get_rng_state(), "schedule": schedule,
+        "rng": torch.get_rng_state(), "schedule": schedule, "tokens_seen": tokens_seen,
     }
     if settings["device"] == "cuda":
         state["cuda_rng"] = torch.cuda.get_rng_state()
@@ -150,7 +150,7 @@ def save_checkpoint(path, step, settings, model, optimizer, scaler, schedule=Non
     temp.replace(path)
 
 
-def restore(path, settings, model, optimizer, scaler, allow_backend_change=False, extend=False, return_state=False):
+def restore(path, settings, model, optimizer, scaler, allow_backend_change=False, extend=False, return_state=False, allow_batch_change=False, allow_seq_len_change=False):
     state = torch.load(path, map_location="cpu", weights_only=True)
     previous = state["settings"]
     if allow_backend_change:
@@ -159,6 +159,10 @@ def restore(path, settings, model, optimizer, scaler, allow_backend_change=False
         if settings["steps"] <= previous["steps"] or settings["steps"] <= state["step"]:
             raise ValueError("Extension requires a total step target greater than the previous target and checkpoint step")
         previous = dict(previous, steps=settings["steps"], warmup_steps=settings["warmup_steps"])
+    if allow_batch_change:
+        previous = dict(previous, batch_size=settings["batch_size"])
+    if allow_seq_len_change:
+        previous = dict(previous, seq_len=settings["seq_len"])
     if previous != settings:
         raise ValueError("Resume requires the same model, data manifest and training settings")
     model.load_state_dict(state["model"])
@@ -175,9 +179,14 @@ def train(args):
     if args.backend:
         config = replace(config, backend=args.backend)
     resolve(args, config)
-    data = TokenShards(args.data, args.seq_len)
     run = args.run_dir
     path = run / "latest.pt"
+    saved_split = None
+    if args.resume:
+        metadata = torch.load(path, map_location="cpu", weights_only=True, mmap=True)
+        saved_split = metadata["settings"]["split"]
+        del metadata
+    data = TokenShards(args.data, args.seq_len, split=saved_split)
     if not args.resume and run.exists() and any(run.iterdir()):
         raise FileExistsError(f"{run} is not empty. Use --resume or a new --run-dir")
     run.mkdir(parents=True, exist_ok=True)
@@ -192,12 +201,28 @@ def train(args):
         {"params": [p for p in model.parameters() if p.ndim < 2], "weight_decay": 0.0},
     ], lr=args.lr, betas=(0.9, 0.95), fused=args.device == "cuda")
     scaler = torch.amp.GradScaler("cuda", enabled=args.precision == "fp16")
-    if args.extend and not args.resume:
-        raise ValueError("--extend requires --resume")
+    if (args.extend or args.allow_batch_change or args.allow_seq_len_change) and not args.resume:
+        raise ValueError("--extend and --allow-batch-change require --resume")
     state = restore(path, settings, model, optimizer, scaler, args.allow_backend_change,
-                    args.extend, return_state=True) if args.resume else None
+                    args.extend, return_state=True, allow_batch_change=args.allow_batch_change,
+                    allow_seq_len_change=args.allow_seq_len_change) if args.resume else None
     start = state["step"] if state else 0
     args.schedule = state.get("schedule") if state else None
+    if state:
+        old = state["settings"]
+        tokens_seen = state.get("tokens_seen")
+        if tokens_seen is None:
+            tokens_seen = start * old["batch_size"] * old["seq_len"] * old["grad_accum"]
+            print(f"Legacy checkpoint: assuming {tokens_seen:,} tokens from its saved batch settings; "
+                  "earlier batch changes cannot be inferred.", flush=True)
+        if old["seq_len"] != args.seq_len:
+            print(f"Sequence length changed from {old['seq_len']} to {args.seq_len}; "
+                  "training and validation boundaries are unchanged.", flush=True)
+        if old["batch_size"] != args.batch_size:
+            print(f"Batch size changed from {old['batch_size']} to {args.batch_size}; "
+                  "learning-rate schedule remains step-based.", flush=True)
+    else:
+        tokens_seen = 0
     if args.extend:
         start_lr = optimizer.param_groups[0]["lr"]
         args.schedule = {"start_step": start, "end_step": args.steps, "start_lr": start_lr,
@@ -231,13 +256,14 @@ def train(args):
         for step in range(start + 1, end + 1):
             before = time.perf_counter()
             loss, norm, lr = update(train_model, optimizer, scaler, data, args, step)
+            tokens_seen += tokens
             elapsed += time.perf_counter() - before
             loss_sum += loss
             count += 1
             if step % args.log_every == 0 or step in (1, end):
                 speed = tokens * count / elapsed
                 metrics = {"train/loss": loss_sum / count, "train/grad_norm": norm,
-                           "train/lr": lr, "train/tokens": tokens * step,
+                           "train/lr": lr, "train/tokens": tokens_seen,
                            "system/tokens_per_second": speed}
                 if args.device == "cuda":
                     metrics["system/peak_allocated_GiB"] = torch.cuda.max_memory_allocated() / 2**30
@@ -251,7 +277,7 @@ def train(args):
                 elapsed = loss_sum = count = 0
                 writer.flush()
             if step % args.save_every == 0 or step == end:
-                save_checkpoint(path, step, settings, model, optimizer, scaler, args.schedule)
+                save_checkpoint(path, step, settings, model, optimizer, scaler, args.schedule, tokens_seen)
             if step % args.eval_every == 0 or step == end:
                 evaluate(model, data, args, writer, step)
                 writer.flush()

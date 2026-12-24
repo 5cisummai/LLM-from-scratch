@@ -11,7 +11,7 @@ from llm.tokenizer import REPO, REVISION, VOCAB_SIZE, DeepSeekTokenizer
 
 
 class TokenShards:
-    def __init__(self, directory, length):
+    def __init__(self, directory, length, *, split=None):
         root = Path(directory)
         raw = (root / "manifest.json").read_bytes()
         self.fingerprint = hashlib.sha256(raw).hexdigest()
@@ -32,6 +32,14 @@ class TokenShards:
             self.size += shard["tokens"]
         if self.size != manifest["tokens"] or self.size < 2 * length:
             raise ValueError("Inconsistent or insufficient token count")
+
+        if split is not None:
+            if type(split) is not int or not length <= split <= self.size - length:
+                raise ValueError("Saved train/validation split is too small for this sequence length")
+            if int(self.read(split - 1, split)[0]) != DeepSeekTokenizer.eos_id:
+                raise ValueError("Saved train/validation split is not a document boundary")
+            self.split = split
+            return
 
         # Reserve approximately the last 2%, moving left to a document boundary.
         end = min(self.size - length, self.size * 98 // 100)

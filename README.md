@@ -206,3 +206,13 @@ saved learning rate and decays toward 10% of the original peak. If it already
 reached that floor, the rate stays constant. If interrupted, resume with the
 same total and omit --extend. Keep other settings unchanged. The notebook uses
 resume_run and extend_run. The checkpoint must be in persistent storage.
+
+To change batch size on resume, use --allow-batch-change and the new --batch-size.
+The existing learning-rate schedule remains step-based. Checkpoints track cumulative
+input tokens. For old checkpoints, the prior total assumes their saved batch size
+was used for all earlier steps. This assumption fails for manually edited checkpoints.
+
+Use --allow-seq-len-change with --resume to change sequence length. The saved
+train/validation boundary is preserved and both splits must fit the new length.
+The token count tracks both lengths and the learning-rate schedule remains step-based.
+Validation windows differ after a length change, so compare metrics cautiously.

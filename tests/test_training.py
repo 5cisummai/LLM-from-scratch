@@ -107,6 +107,43 @@ class TrainingTests(unittest.TestCase):
             self.assertEqual(final["schedule"], mid["schedule"])
             self.assertAlmostEqual(final["optimizer"]["param_groups"][0]["lr"], 0.0001)
 
+    def test_change_batch_and_token_accounting(self):
+        from dataclasses import replace
+        from llm.model import ModelConfig
+        small = replace(ModelConfig.from_yaml("configs/model/tiny.yaml"), vocab_size=128)
+        with patch("llm.training.trainer.ModelConfig.from_yaml", return_value=small), \
+                patch("llm.training.trainer.VOCAB_SIZE", 128):
+            self.run_training("batch", "--stop-after", "2")
+            with self.assertRaisesRegex(ValueError, "Resume requires"):
+                self.run_training("batch", "--resume", "--batch-size", "2")
+            self.run_training("batch", "--resume", "--allow-batch-change", "--batch-size", "2", "--stop-after", "3")
+            state = torch.load(self.root / "batch/latest.pt", weights_only=True)
+            self.assertEqual(state["tokens_seen"], 64)
+            self.run_training("batch", "--resume", "--batch-size", "2")
+        state = torch.load(self.root / "batch/latest.pt", weights_only=True)
+        self.assertEqual(state["tokens_seen"], 96)
+        events = EventAccumulator(str(self.root / "batch/events")).Reload()
+        self.assertEqual(max(events.Scalars("train/tokens"), key=lambda e: e.step).value, 96)
+
+    def test_sequence_change_preserves_split_and_tokens(self):
+        from dataclasses import replace
+        from llm.model import ModelConfig
+        small = replace(ModelConfig.from_yaml("configs/model/tiny.yaml"), vocab_size=128)
+        with patch("llm.training.trainer.ModelConfig.from_yaml", return_value=small), \
+                patch("llm.training.trainer.VOCAB_SIZE", 128):
+            self.run_training("longer", "--stop-after", "2")
+            with self.assertRaisesRegex(ValueError, "Resume requires"):
+                self.run_training("longer", "--resume", "--seq-len", "12")
+            with self.assertRaisesRegex(ValueError, "split is too small"):
+                self.run_training("longer", "--resume", "--allow-seq-len-change", "--seq-len", "21")
+            self.run_training("longer", "--resume", "--allow-seq-len-change", "--seq-len", "12", "--stop-after", "3")
+            state = torch.load(self.root / "longer/latest.pt", weights_only=True)
+            self.assertEqual(state["tokens_seen"], 56)
+            self.assertEqual(state["settings"]["split"], 980)
+            self.run_training("longer", "--resume", "--seq-len", "12")
+        state = torch.load(self.root / "longer/latest.pt", weights_only=True)
+        self.assertEqual(state["tokens_seen"], 80)
+
     def test_resume_and_events(self):
         # Keep this offline and avoid writing full-size optimizer states in tests.
         from dataclasses import replace
@@ -124,6 +161,6 @@ class TrainingTests(unittest.TestCase):
         for key in ("model", "optimizer", "rng"):
             torch.testing.assert_close(full[key], resumed[key], atol=0, rtol=0)
         events = EventAccumulator(str(self.root / "split/events")).Reload()
-        self.assertEqual([e.step for e in events.Scalars("train/loss")], [1, 2, 3, 4])
-        self.assertEqual(events.Scalars("train/tokens")[-1].value, 64)
-        self.assertGreater(events.Scalars("val/perplexity")[-1].value, 1)
+        self.assertEqual(sorted(e.step for e in events.Scalars("train/loss")), [1, 2, 3, 4])
+        self.assertEqual(max(events.Scalars("train/tokens"), key=lambda e: e.step).value, 64)
+        self.assertGreater(max(events.Scalars("val/perplexity"), key=lambda e: e.step).value, 1)
