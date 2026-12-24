@@ -1,0 +1,4 @@
+huggingface-hub>=0.34,<2
+tokenizers>=0.22.2
+pyarrow>=16
+PyYAML>=6

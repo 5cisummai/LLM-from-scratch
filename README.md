@@ -28,6 +28,67 @@ Git ignores the top-level `data/` and `runs/` directories. Create them after clo
 
 Keep source downloads in `data/raw/`, cleaned documents in `data/processed/` and token shards in `data/tokenized/`. Save checkpoints, metrics and the resolved configuration under `runs/<run-name>/`. Record the Git revision and dataset and tokenizer versions with each run. Back up important outputs to shared storage.
 
+## Prepare pretraining data in Colab
+
+Use a CPU runtime. Run this cell once after the pipeline is on GitHub. If you
+already have the project open, start with the install line in the project root.
+
+```python
+!git clone https://github.com/5cisummai/LLM-from-scratch.git
+%cd /content/LLM-from-scratch
+%pip install -q -r requirements-data.txt
+!python -m scripts.prepare_data --tokens 1M --output /content/corpus
+```
+
+To download a small completed corpus from Colab, run a second cell.
+
+```python
+from google.colab import files
+import shutil
+files.download(shutil.make_archive("/content/corpus", "zip", "/content/corpus"))
+```
+
+The default and minimum are 1M tokens. Use `--tokens 50M`, `--tokens 1.5B`
+or a plain count up to 10B. Preview with `--dry-run`. Choose a fresh output
+directory each time. The default is `data/tokenized/<count>`. For larger runs,
+write directly to persistent storage. Token files alone take 4 GB per billion
+tokens, plus temporary SQLite, metadata and read buffers. The target controls
+retained tokens. Network traffic depends on Parquet reads and discarded rows.
+Interrupted runs cannot resume. A 10B run may exceed Colab session limits.
+
+Change relative integer weights or add a Parquet source in
+[`configs/data/pretrain.yaml`](configs/data/pretrain.yaml), or pass another
+file with `--config`. Each entry specifies a Hugging Face dataset, commit,
+file glob and optional text column (default `text`). The default mix uses
+45% FineWeb-Edu, 20% FineWeb, 15% GitHub Code Clean, 10% FineMath,
+5% English Wikipedia and 5% English Project Gutenberg. The code source
+includes documentation files and uses repository license labels. It avoids
+the separate access and blob retrieval required by
+[The Stack v2](https://huggingface.co/datasets/bigcode/the-stack-v2).
+Review source terms, book copyright status and attribution obligations before
+use or redistribution. The filters do not verify individual file rights.
+
+The script shuffles file order with `--seed` (default 42), streams rows,
+normalizes Unicode and line endings, rejects short or malformed text and
+deduplicates normalized documents across sources using a disk-backed hash
+index. It clips documents at 500,000 characters and limits each book to 10%
+of the prose budget. It interleaves documents by quota progress, counts BOS
+and EOS, and clips the final document to fit. Up to two tokens per source
+may remain unused. Exhausting a source raises an error. There is no fuzzy
+deduplication, personal data removal or validation split yet.
+
+A completed run has a `manifest.json` with source revisions, tokenizer,
+counts, filtering statistics and ordered shards. Each `.bin` holds up to 10M
+little-endian uint32 IDs without a header. Documents may cross shard boundaries.
+`code.jsonl` records repository, path, license label and global token offsets.
+Read the first shard without loading the entire file into RAM.
+
+```python
+import numpy as np
+ids = np.memmap("/content/corpus/tokens-00000.bin", dtype="<u4", mode="r")
+print(ids[:16])
+```
+
 ## First milestone
 
 Train a tiny model on one batch until loss drops, save a checkpoint, reload it and generate text. Verify that resumed training matches an uninterrupted run before increasing the token budget.

@@ -1,0 +1,35 @@
+# Relative weights are measured in output tokens, including BOS and EOS.
+education:
+  weight: 45
+  repo: HuggingFaceFW/fineweb-edu
+  revision: 87f09149ef4734204d70ed1d046ddc9ca3f2b8f9
+  files: sample/10BT/*.parquet
+web:
+  weight: 20
+  repo: HuggingFaceFW/fineweb
+  revision: 9bb295ddab0e05d785b879661af7260fed5140fc
+  files: sample/10BT/*.parquet
+code:
+  weight: 15
+  repo: codeparrot/github-code-clean
+  revision: c48d40f9e70f0196f8236901ee35807f7d6c44c0
+  files: data/train-*.parquet
+  column: code
+  licenses: [mit, apache-2.0, bsd-2-clause, bsd-3-clause, isc]
+math:
+  weight: 10
+  repo: HuggingFaceTB/finemath
+  revision: e92b25a616738fe95dc186b64dfb19f9c8525594
+  files: finemath-4plus/train-*.parquet
+reference:
+  weight: 5
+  repo: wikimedia/wikipedia
+  revision: b04c8d1ceb2f5cd4588862100d08de323dccfbaa
+  files: 20231101.en/train-*.parquet
+prose:
+  weight: 5
+  repo: manu/project_gutenberg
+  revision: 164853d214065df26a630ee1ab91a0c39e461caf
+  files: data/en-*.parquet
+  batch_size: 4
+  max_document_fraction: 0.1
