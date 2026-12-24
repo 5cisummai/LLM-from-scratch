@@ -1,0 +1,34 @@
+name: hybrid-2b
+d_model: 2048
+d_ff: 6144
+n_layers: 28
+max_seq_len: 8192
+layer_pattern: [delta_net, delta_net, delta_net, attention]
+backend: torch
+
+attention:
+  n_heads: 16
+  n_kv_heads: 4
+  head_dim: 128
+  qk_norm: true
+  output_gate: true
+  position_encoding: rope
+
+delta_net:
+  n_heads: 16
+  head_dim: 128
+  expand_v: 2.0
+  conv_kernel_size: 4
+  output_gate: true
+  position_encoding: none
+
+mtp:
+  enabled: false
+  num_heads: 1
+  loss_weight: 0.1
+
+rope_theta: 1000000
+norm_eps: 0.000001
+tie_embeddings: true
+init_std: 0.02
+scale_residual: true
