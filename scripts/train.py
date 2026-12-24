@@ -10,6 +10,8 @@ def parser():
     p.add_argument("--model", type=Path, default=Path("configs/model/tiny.yaml"))
     p.add_argument("--data", type=Path, default=Path("data/tokenized/1000000"))
     p.add_argument("--run-dir", type=Path, default=Path("runs/tiny"))
+    p.add_argument("--backend", choices=["torch", "fla"], help="Override the model backend")
+    p.add_argument("--allow-backend-change", action="store_true", help="Allow backend switch on resume after parity checks")
     p.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto")
     p.add_argument("--precision", choices=["auto", "fp32", "bf16", "fp16"], default="auto")
     p.add_argument("--steps", type=int, default=100, help="Total scheduled optimizer updates")

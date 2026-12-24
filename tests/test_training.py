@@ -10,7 +10,7 @@ from tensorboard.backend.event_processing.event_accumulator import EventAccumula
 
 from llm.data.shards import TokenShards
 from llm.tokenizer import REPO, REVISION
-from llm.training.trainer import learning_rate, train
+from llm.training.trainer import learning_rate, restore, save_checkpoint, train
 from scripts.train import parser
 
 
@@ -44,6 +44,21 @@ class TrainingTests(unittest.TestCase):
         (self.root / "1.bin").write_bytes(b"")
         with self.assertRaisesRegex(ValueError, "shard size"):
             TokenShards(self.root, 8)
+
+    def test_backend_change_resume_requires_opt_in(self):
+        model = torch.nn.Linear(2, 2)
+        optimizer = torch.optim.AdamW(model.parameters())
+        scaler = torch.amp.GradScaler("cuda", enabled=False)
+        path = self.root / "checkpoint.pt"
+        settings = {"device": "cpu", "model": {"backend": "torch", "width": 2}}
+        save_checkpoint(path, 3, settings, model, optimizer, scaler)
+        changed = {"device": "cpu", "model": {"backend": "fla", "width": 2}}
+        with self.assertRaises(ValueError):
+            restore(path, changed, model, optimizer, scaler)
+        self.assertEqual(restore(path, changed, model, optimizer, scaler, True), 3)
+        changed["model"]["width"] = 3
+        with self.assertRaises(ValueError):
+            restore(path, changed, model, optimizer, scaler, True)
 
     def test_schedule(self):
         rates = [learning_rate(i, 6, 2, 1.0) for i in range(1, 7)]

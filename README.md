@@ -131,6 +131,24 @@ documents. Run `python -m scripts.train --help` for all options.
   gradient scaler and RNG state. Sampling is keyed to the update number. CUDA
   kernels can still introduce numerical differences.
 
+## Optimized CUDA training
+
+The Colab notebook offers the FLA backend on CUDA, installs
+`flash-linear-attention` and checks its outputs and gradients against the reference
+before starting. The check times forward and backward with a small vocabulary.
+Actual end-to-end throughput can differ. Initial kernel compilation may be slow.
+Uncheck `optimized_backend` to use the reference backend.
+
+For the command line, install `pip install 'flash-linear-attention>=0.4,<0.5'`,
+then run `python -m scripts.check_fla --model configs/model/100m.yaml` on a
+BF16 CUDA GPU. Select `--backend fla` when training. For an existing checkpoint,
+add `--resume --allow-backend-change` and keep the original training settings.
+Backend changes can cause numerical differences. Compare the measured training
+tokens per second after warmup. The CUDA optimizer uses fused AdamW.
+
+The notebook embeds its optimization files in the first cell so an uploaded copy
+works before the changes are pushed. Upload a new notebook after changing those files.
+
 ## Run the model
 
 Use Python 3.11+ with the dependencies in `pyproject.toml`. From the repository root, run

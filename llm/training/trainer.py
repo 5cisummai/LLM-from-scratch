@@ -3,7 +3,7 @@ import json
 import math
 import subprocess
 import time
-from dataclasses import asdict
+from dataclasses import asdict, replace
 
 import torch
 from torch.utils.tensorboard import SummaryWriter
@@ -145,9 +145,12 @@ def save_checkpoint(path, step, settings, model, optimizer, scaler):
     temp.replace(path)
 
 
-def restore(path, settings, model, optimizer, scaler):
+def restore(path, settings, model, optimizer, scaler, allow_backend_change=False):
     state = torch.load(path, map_location="cpu", weights_only=True)
-    if state["settings"] != settings:
+    previous = state["settings"]
+    if allow_backend_change:
+        previous = dict(previous, model=dict(previous["model"], backend=settings["model"]["backend"]))
+    if previous != settings:
         raise ValueError("Resume requires the same model, data manifest and training settings")
     model.load_state_dict(state["model"])
     optimizer.load_state_dict(state["optimizer"])
@@ -160,6 +163,8 @@ def restore(path, settings, model, optimizer, scaler):
 
 def train(args):
     config = ModelConfig.from_yaml(args.model)
+    if args.backend:
+        config = replace(config, backend=args.backend)
     resolve(args, config)
     data = TokenShards(args.data, args.seq_len)
     run = args.run_dir
@@ -176,9 +181,9 @@ def train(args):
     optimizer = torch.optim.AdamW([
         {"params": [p for p in model.parameters() if p.ndim >= 2], "weight_decay": args.weight_decay},
         {"params": [p for p in model.parameters() if p.ndim < 2], "weight_decay": 0.0},
-    ], lr=args.lr, betas=(0.9, 0.95))
+    ], lr=args.lr, betas=(0.9, 0.95), fused=args.device == "cuda")
     scaler = torch.amp.GradScaler("cuda", enabled=args.precision == "fp16")
-    start = restore(path, settings, model, optimizer, scaler) if args.resume else 0
+    start = restore(path, settings, model, optimizer, scaler, args.allow_backend_change) if args.resume else 0
     end = args.stop_after or args.steps
     if start >= end:
         raise ValueError(f"Already at step {start}. Check --stop-after and --steps")
