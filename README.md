@@ -89,9 +89,47 @@ ids = np.memmap("/content/corpus/tokens-00000.bin", dtype="<u4", mode="r")
 print(ids[:16])
 ```
 
-## First milestone
+## Train and monitor a first run
 
-Train a tiny model on one batch until loss drops, save a checkpoint, reload it and generate text. Verify that resumed training matches an uninterrupted run before increasing the token budget.
+Open [the Colab notebook](notebooks/train_colab.ipynb) and select a GPU runtime,
+or run the following from the repository root with Python 3.11+.
+
+```bash
+python -m pip install -r requirements-train.txt
+python -m scripts.prepare_data --tokens 1M
+python -m scripts.train --model configs/model/tiny.yaml --data data/tokenized/1000000 \
+    --run-dir runs/tiny-01 --steps 100 --batch-size 2 --seq-len 64 --grad-accum 2
+```
+
+Skip preparation if the corpus already exists. Use `--data /content/corpus`
+if you followed the Colab preparation example above. In another terminal run
+`tensorboard --logdir runs`. For a quick learning check, add `--overfit` and use a new
+run directory. Loss on a repeated batch should fall. Validation uses different
+documents. Run `python -m scripts.train --help` for all options.
+
+- One step updates AdamW after accumulating the requested microbatches. The example
+  processes 256 input tokens per step and predicts 252 next tokens. Random windows
+  are sampled with replacement and can span documents or files. About 2% of the
+  corpus is held out at the last document boundary before the cutoff. Validation
+  uses fixed random windows from that split. Perplexity excludes auxiliary MTP loss.
+- Automatic precision uses FP32 on CPU, BF16 on supported CUDA devices and scaled
+  FP16 on other CUDA GPUs. Start with short sequences. The reference recurrence
+  and full vocabulary logits are expensive. Reduce batch size or sequence length
+  if memory is tight. Increase accumulation to maintain the effective batch size.
+- Training logs include mean loss over the logging interval, the latest pre-clipping
+  gradient norm, learning rate, tokens processed, training throughput and CUDA
+  memory when available. Greedy samples use the inference cache at evaluation.
+  Use `--sample-tokens 0` to skip tokenizer downloads for preprocessed data.
+- The trainer writes settings, a copy of the corpus manifest, TensorBoard events
+  and a rolling `latest.pt` checkpoint. The default save and evaluation interval
+  is 25 updates. Keep the run on persistent storage in Colab. A fresh run will
+  refuse to overwrite an existing one. Only load trusted checkpoints.
+- To test recovery, append `--stop-after 50` to the training command. Then rerun
+  the same command with `--resume` in place of `--stop-after 50`. Keep the original
+  total steps, precision, model, corpus and optimizer settings so the warmup and
+  cosine schedule continue correctly. The checkpoint restores model, optimizer,
+  gradient scaler and RNG state. Sampling is keyed to the update number. CUDA
+  kernels can still introduce numerical differences.
 
 ## Run the model
 

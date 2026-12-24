@@ -1,0 +1,4 @@
+-r requirements-data.txt
+torch>=2.5
+numpy>=1.26
+tensorboard>=2.16

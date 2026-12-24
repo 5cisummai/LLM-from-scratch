@@ -1,0 +1,229 @@
+"""Single-device pretraining with restartable optimizer steps."""
+import json
+import math
+import subprocess
+import time
+from dataclasses import asdict
+
+import torch
+from torch.utils.tensorboard import SummaryWriter
+
+from llm.data.shards import TokenShards
+from llm.model import LanguageModel, ModelConfig
+from llm.model.model import prediction_loss
+from llm.tokenizer import VOCAB_SIZE, get_tokenizer
+
+
+def learning_rate(step, steps, warmup, peak):
+    """One-based update index. Linear warmup, cosine decay to 10%."""
+    if step <= warmup:
+        return peak * step / warmup
+    start = max(1, warmup)
+    progress = (step - start) / max(1, steps - start)
+    return peak * (0.55 + 0.45 * math.cos(math.pi * progress))
+
+
+def resolve(args, config):
+    if args.warmup_steps is None:
+        args.warmup_steps = args.steps // 20
+    for name in ("steps", "batch_size", "grad_accum", "eval_batches", "log_every",
+                 "save_every", "eval_every", "lr", "clip"):
+        value = getattr(args, name)
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError(f"{name} must be positive and finite")
+    if not 0 <= args.warmup_steps < args.steps:
+        raise ValueError("warmup-steps must be between 0 and steps - 1")
+    if not 0 <= args.weight_decay < math.inf or args.sample_tokens < 0:
+        raise ValueError("Invalid weight decay or sample length")
+    if args.stop_after is not None and not 1 <= args.stop_after <= args.steps:
+        raise ValueError("stop-after must be within the schedule")
+    if not 2 <= args.seq_len <= config.max_seq_len or config.vocab_size != VOCAB_SIZE:
+        raise ValueError("Check sequence length and model vocabulary")
+    if args.device == "auto":
+        args.device = "cuda" if torch.cuda.is_available() else "cpu"
+    if args.device == "cuda" and not torch.cuda.is_available():
+        raise ValueError("CUDA unavailable. Select a GPU runtime or use --device cpu")
+    if args.precision == "auto":
+        args.precision = "fp32" if args.device == "cpu" else (
+            "bf16" if torch.cuda.is_bf16_supported() else "fp16")
+    if args.precision == "fp16" and args.device != "cuda":
+        raise ValueError("FP16 training requires CUDA")
+    if args.precision == "bf16" and args.device == "cuda" and not torch.cuda.is_bf16_supported():
+        raise ValueError("Use --precision fp16 on this GPU")
+    if config.backend == "fla" and (args.device != "cuda" or args.precision == "fp32"):
+        raise ValueError("FLA requires CUDA mixed precision")
+
+
+def autocast(args):
+    dtype = {"bf16": torch.bfloat16, "fp16": torch.float16, "fp32": torch.float32}
+    return torch.autocast(args.device, dtype=dtype[args.precision], enabled=args.precision != "fp32")
+
+
+@torch.inference_mode()
+def generate(model, args):
+    tokenizer = get_tokenizer()
+    limit = model.config.max_seq_len
+    ids = tokenizer.encode(args.prompt, bos=True, eos=False)[:limit]
+    x = torch.tensor([ids], device=args.device)
+    cache = None
+    with autocast(args):
+        for _ in range(min(args.sample_tokens, limit - len(ids))):
+            result = model(x, cache=cache, use_cache=True)
+            cache = result.cache
+            x = result.logits[:, -1].argmax(-1, keepdim=True)
+            token = x.item()
+            if token == tokenizer.eos_id:
+                break
+            ids.append(token)
+    return tokenizer.decode(ids[1:])
+
+
+@torch.inference_mode()
+def evaluate(model, data, args, writer, step):
+    model.eval()
+    generator = torch.Generator().manual_seed(args.seed)
+    total = 0.0
+    for _ in range(args.eval_batches):
+        x = data.batch(args.batch_size, generator, args.device, validation=True)
+        with autocast(args):
+            # Perplexity measures next-token prediction alone, excluding MTP.
+            total += prediction_loss(model(x).logits, x, 1).item()
+    loss = total / args.eval_batches
+    if not math.isfinite(loss):
+        raise FloatingPointError("Nonfinite validation loss")
+    ppl = math.exp(loss) if loss < 710 else math.inf
+    writer.add_scalar("val/loss", loss, step)
+    writer.add_scalar("val/perplexity", ppl, step)
+    print(f"validation {step}: loss {loss:.4f}, perplexity {ppl:.2f}", flush=True)
+    if args.sample_tokens:
+        sample = generate(model, args)
+        print(f"sample: {sample!r}", flush=True)
+        writer.add_text("generation", sample, step)
+    model.train()
+
+
+def update(model, optimizer, scaler, data, args, step):
+    lr = learning_rate(step, args.steps, args.warmup_steps, args.lr)
+    for group in optimizer.param_groups:
+        group["lr"] = lr
+    # Key sampling to the optimizer update, independent of logging and validation.
+    seed = args.seed if args.overfit else args.seed + step
+    for _ in range(16):
+        generator = torch.Generator().manual_seed(seed)
+        optimizer.zero_grad(set_to_none=True)
+        total = torch.zeros((), device=args.device)
+        for _ in range(args.grad_accum):
+            x = data.batch(args.batch_size, generator, args.device)
+            with autocast(args):
+                loss = model(x, labels=x).loss / args.grad_accum
+            total += loss.detach()
+            scaler.scale(loss).backward()
+        if not torch.isfinite(total):
+            raise FloatingPointError(f"Nonfinite loss at step {step}")
+        scaler.unscale_(optimizer)
+        norm = torch.nn.utils.clip_grad_norm_(
+            model.parameters(), args.clip, error_if_nonfinite=not scaler.is_enabled())
+        scale = scaler.get_scale()
+        scaler.step(optimizer)
+        scaler.update()
+        if scaler.get_scale() >= scale:
+            return total.item(), norm.item(), lr
+        # FP16 overflow skipped the optimizer step. Retry the same batch.
+    raise FloatingPointError("Repeated FP16 overflow. Try --precision fp32")
+
+
+def save_checkpoint(path, step, settings, model, optimizer, scaler):
+    state = {
+        "step": step, "settings": settings, "model": model.state_dict(),
+        "optimizer": optimizer.state_dict(), "scaler": scaler.state_dict(),
+        "rng": torch.get_rng_state(),
+    }
+    if settings["device"] == "cuda":
+        state["cuda_rng"] = torch.cuda.get_rng_state()
+    temp = path.with_suffix(".tmp")
+    torch.save(state, temp)
+    temp.replace(path)
+
+
+def restore(path, settings, model, optimizer, scaler):
+    state = torch.load(path, map_location="cpu", weights_only=True)
+    if state["settings"] != settings:
+        raise ValueError("Resume requires the same model, data manifest and training settings")
+    model.load_state_dict(state["model"])
+    optimizer.load_state_dict(state["optimizer"])
+    scaler.load_state_dict(state["scaler"])
+    torch.set_rng_state(state["rng"])
+    if "cuda_rng" in state:
+        torch.cuda.set_rng_state(state["cuda_rng"])
+    return state["step"]
+
+
+def train(args):
+    config = ModelConfig.from_yaml(args.model)
+    resolve(args, config)
+    data = TokenShards(args.data, args.seq_len)
+    run = args.run_dir
+    path = run / "latest.pt"
+    if not args.resume and run.exists() and any(run.iterdir()):
+        raise FileExistsError(f"{run} is not empty. Use --resume or a new --run-dir")
+    run.mkdir(parents=True, exist_ok=True)
+    settings = {k: getattr(args, k) for k in (
+        "device", "precision", "lr", "steps", "warmup_steps", "weight_decay",
+        "clip", "seed", "batch_size", "seq_len", "grad_accum", "overfit")}
+    settings.update(model=asdict(config), manifest=data.fingerprint, split=data.split)
+    torch.manual_seed(args.seed)
+    model = LanguageModel(config).to(args.device)
+    optimizer = torch.optim.AdamW([
+        {"params": [p for p in model.parameters() if p.ndim >= 2], "weight_decay": args.weight_decay},
+        {"params": [p for p in model.parameters() if p.ndim < 2], "weight_decay": 0.0},
+    ], lr=args.lr, betas=(0.9, 0.95))
+    scaler = torch.amp.GradScaler("cuda", enabled=args.precision == "fp16")
+    start = restore(path, settings, model, optimizer, scaler) if args.resume else 0
+    end = args.stop_after or args.steps
+    if start >= end:
+        raise ValueError(f"Already at step {start}. Check --stop-after and --steps")
+    if not args.resume:
+        try:
+            revision = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], text=True, stderr=subprocess.DEVNULL).strip()
+        except (OSError, subprocess.CalledProcessError):
+            revision = None
+        metadata = dict(vars(args), **settings, git_revision=revision, torch_version=torch.__version__)
+        (run / "config.json").write_text(json.dumps(metadata, default=str, indent=2) + "\n")
+        (run / "manifest.json").write_bytes((args.data / "manifest.json").read_bytes())
+
+    tokens = args.batch_size * args.seq_len * args.grad_accum
+    print(f"{model.parameter_count():,} parameters | {args.device} {args.precision} | "
+          f"{tokens:,} tokens/update | {data.split:,} train, {data.size-data.split:,} validation",
+          flush=True)
+    if args.device == "cuda":
+        torch.cuda.reset_peak_memory_stats()
+    with SummaryWriter(str(run / "events"), purge_step=start + 1 if start else None) as writer:
+        elapsed = loss_sum = count = 0
+        for step in range(start + 1, end + 1):
+            before = time.perf_counter()
+            loss, norm, lr = update(model, optimizer, scaler, data, args, step)
+            elapsed += time.perf_counter() - before
+            loss_sum += loss
+            count += 1
+            if step % args.log_every == 0 or step in (1, end):
+                speed = tokens * count / elapsed
+                metrics = {"train/loss": loss_sum / count, "train/grad_norm": norm,
+                           "train/lr": lr, "train/tokens": tokens * step,
+                           "system/tokens_per_second": speed}
+                if args.device == "cuda":
+                    metrics["system/peak_allocated_GiB"] = torch.cuda.max_memory_allocated() / 2**30
+                    metrics["system/reserved_GiB"] = torch.cuda.memory_reserved() / 2**30
+                if scaler.is_enabled():
+                    metrics["train/loss_scale"] = scaler.get_scale()
+                for name, value in metrics.items():
+                    writer.add_scalar(name, value, step)
+                print(f"{step}/{args.steps} loss {loss_sum/count:.4f} lr {lr:.3g} "
+                      f"grad {norm:.3f} {speed:,.0f} tok/s", flush=True)
+                elapsed = loss_sum = count = 0
+                writer.flush()
+            if step % args.save_every == 0 or step == end:
+                save_checkpoint(path, step, settings, model, optimizer, scaler)
+            if step % args.eval_every == 0 or step == end:
+                evaluate(model, data, args, writer, step)
+                writer.flush()
