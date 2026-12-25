@@ -33,6 +33,7 @@ def generate(data):
         temperature=float(data.get('temperature', 0.8)),
         top_k=int(data.get('top_k', 50)),
         top_p=float(data.get('top_p', 0.95)),
+        repetition_penalty=float(data.get('repetition_penalty', 1.1)),
     )
     return {'text': text, 'generated_tokens': generated_tokens, 'step': step, 'backend': 'mlx',
             'display_name': display_name, 'id': model_id}

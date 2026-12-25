@@ -14,12 +14,15 @@ def main():
     parser.add_argument("--temperature", type=float, default=0.8)
     parser.add_argument("--top-k", type=int, default=50)
     parser.add_argument("--top-p", type=float, default=0.95)
+    parser.add_argument("--repetition-penalty", type=float, default=1.0,
+                        help="1 disables the penalty. Values above 1 discourage repeated tokens.")
     args = parser.parse_args()
     try:
         model, _, metadata = load_mlx(args.model)
         text, count = generate(
             model, get_tokenizer(), args.prompt, max_tokens=args.max_tokens,
             temperature=args.temperature, top_k=args.top_k, top_p=args.top_p,
+            repetition_penalty=args.repetition_penalty,
         )
     except (FileNotFoundError, ValueError) as error:
         raise SystemExit(str(error)) from error

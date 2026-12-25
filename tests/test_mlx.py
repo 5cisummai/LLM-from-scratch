@@ -70,3 +70,11 @@ class MlxTests(unittest.TestCase):
         np.testing.assert_allclose(np.array(prefix), np.array(full)[:, :3], rtol=2e-4, atol=2e-4)
         np.testing.assert_allclose(np.array(rest), np.array(full)[:, 3:], rtol=2e-4, atol=2e-4)
         self.assertEqual(cache.length, 7)
+
+    def test_repetition_penalty_demotes_seen_tokens(self):
+        import mlx.core as mx
+        from llm.inference.generate import sample
+
+        logits = mx.array([0.2, 1.0, 0.9])
+        self.assertEqual(sample(logits, 0, 0, 1), 1)
+        self.assertEqual(sample(logits, 0, 0, 1, token_ids=[1], repetition_penalty=2), 2)
