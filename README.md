@@ -90,6 +90,12 @@ ids = np.memmap("/content/corpus/tokens-00000.bin", dtype="<u4", mode="r")
 print(ids[:16])
 ```
 
+## First Light 174M
+
+The first base model is **First Light 174M**, formal id `first-light-174m-base`.
+It is the original pretrained checkpoint, with 174,393,232 parameters. It is not
+instruction-tuned.
+
 ## Export a checkpoint
 
 Training checkpoints keep optimizer state for resume. To write a serving copy with

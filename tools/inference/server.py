@@ -20,6 +20,8 @@ if not (args.model / 'config.json').is_file() or not (args.model / 'model.safete
 print('Loading MLX model...', flush=True)
 model, _, metadata = load_mlx(args.model)
 step = metadata.get('step')
+display_name = metadata.get('display_name', 'First Light 174M')
+model_id = metadata.get('id', 'first-light-174m-base')
 print('Loading tokenizer...', flush=True)
 tokenizer = get_tokenizer()
 html = (Path(__file__).parent / 'index.html').read_bytes()
@@ -32,7 +34,8 @@ def generate(data):
         top_k=int(data.get('top_k', 50)),
         top_p=float(data.get('top_p', 0.95)),
     )
-    return {'text': text, 'generated_tokens': generated_tokens, 'step': step, 'backend': 'mlx'}
+    return {'text': text, 'generated_tokens': generated_tokens, 'step': step, 'backend': 'mlx',
+            'display_name': display_name, 'id': model_id}
 
 class Handler(BaseHTTPRequestHandler):
     def send(self, status, content, kind):
@@ -45,7 +48,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == '/':
             self.send(200, html, 'text/html; charset=utf-8')
         elif self.path == '/status':
-            self.send(200, json.dumps({'step': step, 'backend': 'mlx'}).encode(), 'application/json')
+            self.send(200, json.dumps({'step': step, 'backend': 'mlx', 'display_name': display_name, 'id': model_id}).encode(), 'application/json')
         else:
             self.send(404, b'Not found', 'text/plain')
     def do_POST(self):
@@ -62,6 +65,6 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, TypeError, json.JSONDecodeError) as exc:
             self.send(400, json.dumps({'error': str(exc)}).encode(), 'application/json')
 
-label = f'step {step:,}' if isinstance(step, int) else args.model.name
+label = f'{display_name} step {step:,}' if isinstance(step, int) else display_name
 print(f'MLX model {label}; listening on http://127.0.0.1:{args.port}', flush=True)
 HTTPServer(('127.0.0.1', args.port), Handler).serve_forever()

@@ -8,6 +8,7 @@ import torch
 from huggingface_hub import hf_hub_download
 from safetensors.torch import load_file, save_file
 
+from llm.identity import identity_for, model_card
 from llm.model import LanguageModel, ModelConfig
 from llm.tokenizer import REPO, REVISION
 
@@ -29,12 +30,15 @@ def export_huggingface(checkpoint, output, *, force=False):
     write_json(output / "config.json", huggingface_config(trained.config))
     write_json(output / "generation_config.json", generation_config(trained.config))
     copy_tokenizer(output)
+    identity = identity_for(trained.config.name, model.parameter_count())
     write_json(output / "export.json", {
         "format": "huggingface",
         "step": trained.step,
         "source_checkpoint": trained.path.name,
         "tokenizer": {"repo": REPO, "revision": REVISION},
+        **identity,
     })
+    (output / "README.md").write_text(model_card(identity, trained.step))
     return output
 
 

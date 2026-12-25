@@ -46,6 +46,8 @@ class ExportTests(unittest.TestCase):
         loaded, config, metadata = load_huggingface(output, backend="torch")
         self.assertEqual(config.vocab_size, 128)
         self.assertEqual(metadata["step"], 7)
+        self.assertEqual(metadata["id"], "hybrid-tiny")
+        self.assertTrue((output / "README.md").is_file())
         self.assertNotIn("lm_head.weight", load_file(output / "model.safetensors"))
         self.assertIs(loaded.embedding.weight, loaded.lm_head.weight)
         ids = torch.randint(128, (1, 6))
