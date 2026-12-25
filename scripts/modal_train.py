@@ -1,0 +1,111 @@
+"""Prepare data and train on Modal. See docs/modal.md before running."""
+from pathlib import Path
+import modal
+
+ROOT = Path(__file__).resolve().parents[1]
+app = modal.App("club-llm-training")
+volume = modal.Volume.from_name("club-llm-data", create_if_missing=True, version=2)
+image = (
+    modal.Image.debian_slim(python_version="3.11")
+    .pip_install("torch==2.8.0", "numpy>=1.26", "tensorboard>=2.16",
+                 "huggingface-hub>=0.34,<2", "tokenizers>=0.22.2", "pyarrow>=16",
+                 "PyYAML>=6", "flash-linear-attention==0.4.2")
+    .add_local_dir(ROOT / "llm", remote_path="/root/project/llm", copy=True)
+    .add_local_dir(ROOT / "scripts", remote_path="/root/project/scripts", copy=True)
+    .add_local_dir(ROOT / "configs", remote_path="/root/project/configs", copy=True)
+)
+
+
+@app.function(image=image, volumes={"/storage": volume}, timeout=86400, cpu=4, memory=8192)
+def prepare_data(tokens: str):
+    import os
+    import tempfile
+    from pathlib import Path
+    import sys
+
+    os.chdir("/root/project")
+    sys.path.insert(0, "/root/project")
+    from scripts.prepare_data import token_count
+    from llm.data.prepare import budgets, build
+    import yaml
+
+    config = yaml.safe_load(Path("configs/data/pretrain.yaml").read_text())
+    count = token_count(tokens)
+    budgets(config, count)
+    parent = Path("/storage/data")
+    parent.mkdir(parents=True, exist_ok=True)
+    destination = parent / str(count)
+    if (destination / "manifest.json").is_file():
+        print(f"Reusing {destination}", flush=True)
+        return str(destination)
+    if destination.exists():
+        raise FileExistsError(f"Incomplete data directory: {destination}")
+    with tempfile.TemporaryDirectory(dir=parent) as work:
+        staged = Path(work) / "corpus"
+        build(config, count, staged)
+        staged.rename(destination)
+        volume.commit()
+    return str(destination)
+
+
+@app.function(image=image, gpu="L4", volumes={"/storage": volume}, timeout=86400,
+              cpu=4, memory=16384)
+def train_model(data_path: str, run_name: str, steps: int, model: str,
+                batch_size: int, seq_len: int, compile_model: bool, resume: bool, stop_after: int,
+                save_every: int, extend: bool):
+    import os
+    import re
+    import sys
+    from pathlib import Path
+
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}", run_name):
+        raise ValueError("run_name must contain only letters, numbers, hyphens or underscores")
+    if model not in {"tiny", "10m", "100m", "1b", "2b", "3b", "4b"}:
+        raise ValueError("Unknown model preset")
+    os.chdir("/root/project")
+    sys.path.insert(0, "/root/project")
+    from scripts.train import parser
+    import llm.training.trainer as trainer
+
+    args_list = ["--model", f"configs/model/{model}.yaml", "--data", data_path,
+                 "--run-dir", f"/storage/runs/{run_name}", "--steps", str(steps),
+                 "--batch-size", str(batch_size), "--seq-len", str(seq_len),
+                 "--device", "cuda", "--backend", "fla", "--save-every", str(save_every),
+                 "--eval-batch-size", "4"]
+    if stop_after:
+        args_list.extend(["--stop-after", str(stop_after)])
+    if compile_model:
+        args_list.append("--compile")
+    if resume:
+        args_list.append("--resume")
+    if extend:
+        args_list.append("--extend")
+    args = parser().parse_args(args_list)
+    original_save = trainer.save_checkpoint
+
+    def save_and_commit(*args, **kwargs):
+        original_save(*args, **kwargs)
+        volume.commit()
+        print("Checkpoint committed to Modal Volume.", flush=True)
+
+    trainer.save_checkpoint = save_and_commit
+    try:
+        trainer.train(args)
+    finally:
+        volume.commit()
+
+
+@app.local_entrypoint()
+def main(tokens: str = "1M", run_name: str = "first-run", steps: int = 100,
+         model: str = "tiny", batch_size: int = 2, seq_len: int = 64,
+         gpu: str = "L40S", compile_model: bool = True, resume: bool = False,
+         hf_secret: str = "", stop_after: int = 0, save_every: int = 2000, extend: bool = False):
+    if gpu not in {"L4", "L40S", "A100-40GB", "A100-80GB", "H100", "RTX-PRO-6000"}:
+        raise ValueError("Unsupported GPU. Select L4, L40S, A100-40GB, A100-80GB, H100 or RTX-PRO-6000")
+    secrets = [modal.Secret.from_name(hf_secret, required_keys=["HF_TOKEN"])] if hf_secret else []
+    data = prepare_data.with_options(secrets=secrets).remote(tokens)
+    # With `modal run --detach`, the final triggered function survives a local
+    # disconnect. Invoke training directly so no remote parent can cancel it.
+    train_model.with_options(gpu=gpu, secrets=secrets).remote(
+        data, run_name, steps, model, batch_size, seq_len, compile_model, resume, stop_after, save_every, extend)
+

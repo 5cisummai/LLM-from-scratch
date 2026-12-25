@@ -31,6 +31,8 @@ def resolve(args, config):
         value = getattr(args, name)
         if not math.isfinite(value) or value <= 0:
             raise ValueError(f"{name} must be positive and finite")
+    if args.eval_batch_size is not None and args.eval_batch_size < 1:
+        raise ValueError("eval-batch-size must be positive")
     if not 0 <= args.warmup_steps < args.steps:
         raise ValueError("warmup-steps must be between 0 and steps - 1")
     if not 0 <= args.weight_decay < math.inf or args.sample_tokens < 0:
@@ -83,12 +85,19 @@ def evaluate(model, data, args, writer, step):
     model.eval()
     generator = torch.Generator().manual_seed(args.seed)
     total = 0.0
+    examples = 0
     for _ in range(args.eval_batches):
-        x = data.batch(args.batch_size, generator, args.device, validation=True)
-        with autocast(args):
-            # Perplexity measures next-token prediction alone, excluding MTP.
-            total += prediction_loss(model(x).logits, x, 1).item()
-    loss = total / args.eval_batches
+        remaining = args.batch_size
+        while remaining:
+            size = min(remaining, args.eval_batch_size or args.batch_size)
+            x = data.batch(size, generator, args.device, validation=True)
+            with autocast(args):
+                # Perplexity measures next-token prediction alone, excluding MTP.
+                batch_loss = prediction_loss(model(x).logits, x, 1).item()
+            total += batch_loss * size
+            examples += size
+            remaining -= size
+    loss = total / examples
     if not math.isfinite(loss):
         raise FloatingPointError("Nonfinite validation loss")
     ppl = math.exp(loss) if loss < 710 else math.inf

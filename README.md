@@ -89,6 +89,11 @@ ids = np.memmap("/content/corpus/tokens-00000.bin", dtype="<u4", mode="r")
 print(ids[:16])
 ```
 
+## Run a fresh training job on Modal
+
+See [Modal setup and training](docs/modal.md) for workspace selection, a small
+initial run, persistent checkpoints, resume and estimated charges.
+
 ## Train and monitor a first run
 
 Upload [train_colab.ipynb](train_colab.ipynb) to Colab and select **Runtime → Run all**,

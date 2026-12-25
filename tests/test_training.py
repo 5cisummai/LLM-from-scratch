@@ -10,7 +10,7 @@ from tensorboard.backend.event_processing.event_accumulator import EventAccumula
 
 from llm.data.shards import TokenShards
 from llm.tokenizer import REPO, REVISION
-from llm.training.trainer import learning_rate, restore, save_checkpoint, train
+from llm.training.trainer import evaluate, learning_rate, restore, save_checkpoint, train
 from scripts.train import parser
 
 
@@ -59,6 +59,22 @@ class TrainingTests(unittest.TestCase):
         changed["model"]["width"] = 3
         with self.assertRaises(ValueError):
             restore(path, changed, model, optimizer, scaler, True)
+
+    def test_validation_microbatches_match_full_batch(self):
+        from dataclasses import replace
+        from llm.model import LanguageModel, ModelConfig
+        config = replace(ModelConfig.from_yaml("configs/model/tiny.yaml"), vocab_size=128)
+        model = LanguageModel(config)
+        data = TokenShards(self.root, 8)
+        args = parser().parse_args(["--batch-size", "4", "--eval-batches", "2", "--sample-tokens", "0", "--device", "cpu", "--precision", "fp32"])
+        class Writer:
+            def __init__(self): self.values = {}
+            def add_scalar(self, key, value, step): self.values[key] = value
+        full, micro = Writer(), Writer()
+        evaluate(model, data, args, full, 1)
+        args.eval_batch_size = 2
+        evaluate(model, data, args, micro, 1)
+        self.assertAlmostEqual(full.values["val/loss"], micro.values["val/loss"], places=5)
 
     def test_schedule(self):
         rates = [learning_rate(i, 6, 2, 1.0) for i in range(1, 7)]

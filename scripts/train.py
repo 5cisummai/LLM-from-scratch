@@ -27,6 +27,7 @@ def parser():
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--log-every", type=int, default=5)
     p.add_argument("--eval-every", type=int, default=25)
+    p.add_argument("--eval-batch-size", type=int, help="Maximum validation microbatch size")
     p.add_argument("--eval-batches", type=int, default=4)
     p.add_argument("--save-every", type=int, default=25)
     p.add_argument("--prompt", default="The history of mathematics")
