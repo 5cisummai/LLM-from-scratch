@@ -11,7 +11,8 @@ Our ML club is building a language model from random weights. We're aiming for a
 | `llm/data/` | Filtering, deduplication, packing and data loaders |
 | `llm/training/` | Training loops, optimization, checkpointing and resume |
 | `llm/evaluation/` | Held-out loss and task evaluations |
-| `llm/inference/` | Text generation and sampling |
+| `llm/inference/` | MLX model, export loading and text generation |
+| `llm/export/` | Checkpoint conversion to Hugging Face model directories |
 | `configs/model/` | Architecture settings for each model size |
 | `configs/data/` | Dataset versions, mixture weights and tokenizer references |
 | `configs/runs/` | Model and data config references, token budgets, seeds and training settings |
@@ -87,6 +88,27 @@ Read the first shard without loading the entire file into RAM.
 import numpy as np
 ids = np.memmap("/content/corpus/tokens-00000.bin", dtype="<u4", mode="r")
 print(ids[:16])
+```
+
+## Export a checkpoint
+
+Training checkpoints keep optimizer state for resume. To write a serving copy with
+weights, architecture settings and the pinned tokenizer:
+
+```bash
+python -m scripts.export runs/100m-1b-42k/latest.pt
+```
+
+This writes `runs/100m-1b-42k/hf/` with `config.json`, `model.safetensors` and the
+tokenizer files. Reload it with `llm.export.load_huggingface`. Pass
+`backend="torch"` when loading on a machine without the CUDA FLA kernels. GGUF
+and vLLM need architecture support for the attention and DeltaNet hybrid, so
+start from this Hugging Face directory once that support exists.
+
+On Apple Silicon, run the exported model with MLX:
+
+```bash
+python -m scripts.generate runs/100m-1b-42k/hf-58000 --prompt "The history of mathematics" --temperature 0
 ```
 
 ## Run a fresh training job on Modal
