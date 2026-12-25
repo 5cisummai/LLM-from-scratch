@@ -7,4 +7,5 @@ dependencies = ["torch>=2.5", "PyYAML>=6", "tokenizers>=0.22.2", "huggingface-hu
 [project.optional-dependencies]
 cuda = ["flash-linear-attention>=0.4"]
 mlx = ["mlx>=0.31"]
+eval = ["datasets>=3"]
 train = ["numpy>=1.26", "tensorboard>=2.16", "pyarrow>=16"]

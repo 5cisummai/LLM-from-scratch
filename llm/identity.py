@@ -1,10 +1,10 @@
-"""Public names for released base models."""
+"""Public names for released pretrained models."""
 
 FIRST_LIGHT_PARAMETERS = 174_393_232
 FIRST_LIGHT = {
-    "id": "first-light-174m-base",
+    "id": "first-light-174m-pretrained",
     "display_name": "First Light 174M",
-    "stage": "base",
+    "stage": "pretrained",
     "parameters": FIRST_LIGHT_PARAMETERS,
 }
 
@@ -15,7 +15,7 @@ def identity_for(config_name, parameters):
     return {
         "id": config_name,
         "display_name": config_name,
-        "stage": "base",
+        "stage": "pretrained",
         "parameters": parameters,
     }
 
@@ -28,5 +28,5 @@ def model_card(identity, step=None):
         f"Stage: {identity['stage']}\n\n"
         f"Parameters: {identity['parameters']:,}\n\n"
         f"{step_line}"
-        "This is the original pretrained base model. It continues text and is not instruction-tuned.\n"
+        "This is the original pretrained model. It continues text and is not instruction-tuned.\n"
     )

@@ -92,9 +92,9 @@ print(ids[:16])
 
 ## First Light 174M
 
-The first base model is **First Light 174M**, formal id `first-light-174m-base`.
+The first pretrained model is **First Light 174M**, formal id `first-light-174m-pretrained`.
 It is the original pretrained checkpoint, with 174,393,232 parameters. It is not
-instruction-tuned.
+instruction-tuned. A later base model will use the base stage name.
 
 ## Export a checkpoint
 
@@ -116,6 +116,27 @@ On Apple Silicon, run the exported model with MLX:
 ```bash
 python -m scripts.generate runs/100m-1b-42k/hf-58000 --prompt "The history of mathematics" --temperature 0
 ```
+
+## Evaluate the pretrained model
+
+Stock Hugging Face, vLLM and `lm-eval` loaders cannot run this architecture yet.
+Use the local zero-shot harness instead. Install the eval extra once:
+
+```bash
+uv sync --extra mlx --extra eval
+```
+
+Then score First Light 174M on the usual small-model suite:
+
+```bash
+python -m scripts.eval runs/100m-1b-42k/hf-58000
+```
+
+The default tasks are HellaSwag (`acc_norm`), PIQA (`acc`), ARC-Easy (`acc`) and
+LAMBADA (`acc`). Add `--limit 32` for a short check. These are likelihood
+comparisons, not chat or instruction tests. Chance is 25% on HellaSwag and
+ARC-Easy, 50% on PIQA, and near 0% on LAMBADA. Math, code and MMLU-style
+exams are not informative for this pretrained checkpoint.
 
 ## Run a fresh training job on Modal
 

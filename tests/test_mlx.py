@@ -71,6 +71,23 @@ class MlxTests(unittest.TestCase):
         np.testing.assert_allclose(np.array(rest), np.array(full)[:, 3:], rtol=2e-4, atol=2e-4)
         self.assertEqual(cache.length, 7)
 
+    def test_loglikelihood_scores_a_continuation(self):
+        from llm.evaluation.score import loglikelihood
+        from llm.inference.mlx_load import load_mlx
+
+        class TinyTokenizer:
+            bos_id = 0
+
+            def encode(self, text, bos, eos):
+                ids = [3 + (ord(char) % 100) for char in text] or [4]
+                return [0] + ids if bos else ids
+
+        model, _, _ = load_mlx(self.export)
+        total, greedy, tokens = loglikelihood(model, TinyTokenizer(), "Hello", " world")
+        self.assertGreaterEqual(tokens, 1)
+        self.assertLess(total, 0)
+        self.assertIsInstance(greedy, bool)
+
     def test_repetition_penalty_demotes_seen_tokens(self):
         import mlx.core as mx
         from llm.inference.generate import sample
