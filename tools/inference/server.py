@@ -12,7 +12,7 @@ from llm.inference import load_mlx
 from llm.tokenizer import get_tokenizer
 
 parser = argparse.ArgumentParser()
-parser.add_argument('model', nargs='?', type=Path, default=ROOT / 'runs/100m-1b-42k/hf-58000')
+parser.add_argument('model', nargs='?', type=Path, default=ROOT / 'runs/midtrain-balanced-58k-b32-s1024/hf')
 parser.add_argument('--port', type=int, default=8765)
 args = parser.parse_args()
 if not (args.model / 'config.json').is_file() or not (args.model / 'model.safetensors').is_file():
@@ -20,8 +20,8 @@ if not (args.model / 'config.json').is_file() or not (args.model / 'model.safete
 print('Loading MLX model...', flush=True)
 model, _, metadata = load_mlx(args.model)
 step = metadata.get('step')
-display_name = metadata.get('display_name', 'First Light 174M')
-model_id = metadata.get('id', 'first-light-174m-pretrained')
+display_name = metadata.get('display_name', 'First Light 174M V1 Base')
+model_id = metadata.get('id', 'first-light-174m-v1-base')
 print('Loading tokenizer...', flush=True)
 tokenizer = get_tokenizer()
 html = (Path(__file__).parent / 'index.html').read_bytes()

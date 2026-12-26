@@ -18,6 +18,25 @@ ARCHITECTURE = "ClubForCausalLM"
 MODEL_TYPE = "club_llm"
 TOKENIZER_FILES = ("tokenizer.json", "tokenizer_config.json")
 CONFIG_FIELDS = {field.name for field in fields(ModelConfig)}
+BASE_0_RUN = "midtrain-100m-58k-b32-s1024"
+V1_BASE_RUN = "midtrain-balanced-58k-b32-s1024"
+
+
+def export_stage(checkpoint):
+    run_dir = Path(checkpoint).parent
+    config_path = run_dir / "config.json"
+    run = read_json(config_path) if config_path.is_file() else {}
+    stage = run.get("stage")
+    if isinstance(stage, str) and stage:
+        return stage
+    if run_dir.name == V1_BASE_RUN:
+        return "v1-base"
+    if run_dir.name == BASE_0_RUN:
+        return "base-0"
+    if run.get("initialized_from") or run.get("init_from"):
+        return run_dir.name
+    return None
+
 
 
 def export_huggingface(checkpoint, output, *, force=False):
@@ -30,7 +49,7 @@ def export_huggingface(checkpoint, output, *, force=False):
     write_json(output / "config.json", huggingface_config(trained.config))
     write_json(output / "generation_config.json", generation_config(trained.config))
     copy_tokenizer(output)
-    identity = identity_for(trained.config.name, model.parameter_count())
+    identity = identity_for(trained.config.name, model.parameter_count(), stage=export_stage(trained.path))
     write_json(output / "export.json", {
         "format": "huggingface",
         "step": trained.step,

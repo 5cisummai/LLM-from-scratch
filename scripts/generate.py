@@ -8,7 +8,7 @@ from llm.tokenizer import get_tokenizer
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("model", type=Path, nargs="?", default=Path("runs/100m-1b-42k/hf-58000"))
+    parser.add_argument("model", type=Path, nargs="?", default=Path("runs/midtrain-balanced-58k-b32-s1024/hf"))
     parser.add_argument("--prompt", default="The history of mathematics")
     parser.add_argument("--max-tokens", type=int, default=64)
     parser.add_argument("--temperature", type=float, default=0.8)

@@ -183,6 +183,18 @@ def restore(path, settings, model, optimizer, scaler, allow_backend_change=False
     return state if return_state else state["step"]
 
 
+def initialize_weights(path, settings, model, allow_backend_change=False):
+    """Load exactly the model parameters; never restore optimizer, scaler or RNG."""
+    state = torch.load(path, map_location="cpu", weights_only=True, mmap=True)
+    previous = state["settings"]["model"]
+    if allow_backend_change:
+        previous = dict(previous, backend=settings["model"]["backend"])
+    if previous != settings["model"]:
+        raise ValueError("Weights-only initialization requires the same model configuration")
+    model.load_state_dict(state["model"], strict=True)
+    return {"checkpoint": str(path), "step": state["step"], "manifest": state["settings"].get("manifest")}
+
+
 def train(args):
     config = ModelConfig.from_yaml(args.model)
     if args.backend:
@@ -205,6 +217,12 @@ def train(args):
     settings.update(model=asdict(config), manifest=data.fingerprint, split=data.split)
     torch.manual_seed(args.seed)
     model = LanguageModel(config).to(args.device)
+    init_path = getattr(args, "init_from", None)
+    if init_path and args.resume:
+        raise ValueError("--init-from and --resume are mutually exclusive")
+    initialized = initialize_weights(init_path, settings, model, args.allow_backend_change) if init_path else None
+    if initialized:
+        print(f"Initialized weights from step {initialized['step']}; fresh optimizer and schedule", flush=True)
     optimizer = torch.optim.AdamW([
         {"params": [p for p in model.parameters() if p.ndim >= 2], "weight_decay": args.weight_decay},
         {"params": [p for p in model.parameters() if p.ndim < 2], "weight_decay": 0.0},
@@ -251,6 +269,8 @@ def train(args):
         except (OSError, subprocess.CalledProcessError):
             revision = None
         metadata = dict(vars(args), **settings, git_revision=revision, torch_version=torch.__version__)
+        if initialized:
+            metadata["initialized_from"] = initialized
         (run / "config.json").write_text(json.dumps(metadata, default=str, indent=2) + "\n")
         (run / "manifest.json").write_bytes((args.data / "manifest.json").read_bytes())
 
@@ -260,6 +280,8 @@ def train(args):
           flush=True)
     if args.device == "cuda":
         torch.cuda.reset_peak_memory_stats()
+        properties = torch.cuda.get_device_properties(torch.cuda.current_device())
+        print(f"GPU: {properties.name} | {properties.total_memory / 2**30:.2f} GiB total", flush=True)
     with SummaryWriter(str(run / "events"), purge_step=start + 1 if start else None) as writer:
         elapsed = loss_sum = count = 0
         for step in range(start + 1, end + 1):
@@ -274,15 +296,18 @@ def train(args):
                 metrics = {"train/loss": loss_sum / count, "train/grad_norm": norm,
                            "train/lr": lr, "train/tokens": tokens_seen,
                            "system/tokens_per_second": speed}
+                memory_log = ""
                 if args.device == "cuda":
                     metrics["system/peak_allocated_GiB"] = torch.cuda.max_memory_allocated() / 2**30
                     metrics["system/reserved_GiB"] = torch.cuda.memory_reserved() / 2**30
+                    memory_log = (f" | VRAM peak {metrics['system/peak_allocated_GiB']:.2f} GiB allocated, "
+                                  f"{metrics['system/reserved_GiB']:.2f} GiB reserved")
                 if scaler.is_enabled():
                     metrics["train/loss_scale"] = scaler.get_scale()
                 for name, value in metrics.items():
                     writer.add_scalar(name, value, step)
                 print(f"{step}/{args.steps} loss {loss_sum/count:.4f} lr {lr:.3g} "
-                      f"grad {norm:.3f} {speed:,.0f} tok/s", flush=True)
+                      f"grad {norm:.3f} {speed:,.0f} tok/s{memory_log}", flush=True)
                 elapsed = loss_sum = count = 0
                 writer.flush()
             if step % args.save_every == 0 or step == end:

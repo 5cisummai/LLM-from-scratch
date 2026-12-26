@@ -1,0 +1,32 @@
+# Pilot continued-pretraining mix, by training tokens (validation excludes replay).
+# Education: 20% web explanations + 10% synthetic textbook-style documents.
+education:
+  weight: 20
+  repo: HuggingFaceFW/fineweb-edu
+  revision: 87f09149ef4734204d70ed1d046ddc9ca3f2b8f9
+  files: sample/100BT/*.parquet
+textbooks:
+  weight: 10
+  repo: HuggingFaceTB/smollm-corpus
+  revision: 846c850175f841634a9bbee79c75b0d17746c8d9
+  files: cosmopedia-v2/*.parquet
+code:
+  weight: 25
+  repo: codeparrot/github-code-clean
+  revision: c48d40f9e70f0196f8236901ee35807f7d6c44c0
+  files: data/train-*.parquet
+  column: code
+  licenses: [mit, apache-2.0, bsd-2-clause, bsd-3-clause, isc]
+math:
+  weight: 20
+  repo: HuggingFaceTB/finemath
+  revision: e92b25a616738fe95dc186b64dfb19f9c8525594
+  files: finemath-4plus/train-*.parquet
+reference:
+  weight: 10
+  repo: wikimedia/wikipedia
+  revision: b04c8d1ceb2f5cd4588862100d08de323dccfbaa
+  files: 20231101.en/train-*.parquet
+replay:
+  weight: 15
+  kind: original_train

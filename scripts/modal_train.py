@@ -52,7 +52,7 @@ def prepare_data(tokens: str):
               cpu=4, memory=16384)
 def train_model(data_path: str, run_name: str, steps: int, model: str,
                 batch_size: int, seq_len: int, compile_model: bool, resume: bool, stop_after: int,
-                save_every: int, extend: bool):
+                save_every: int, extend: bool, init_from: str = "", lr: float = 0.001):
     import os
     import re
     import sys
@@ -71,13 +71,15 @@ def train_model(data_path: str, run_name: str, steps: int, model: str,
                  "--run-dir", f"/storage/runs/{run_name}", "--steps", str(steps),
                  "--batch-size", str(batch_size), "--seq-len", str(seq_len),
                  "--device", "cuda", "--backend", "fla", "--save-every", str(save_every),
-                 "--eval-batch-size", "4"]
+                 "--eval-batch-size", "4", "--lr", str(lr)]
     if stop_after:
         args_list.extend(["--stop-after", str(stop_after)])
     if compile_model:
         args_list.append("--compile")
     if resume:
         args_list.append("--resume")
+    if init_from:
+        args_list.extend(["--init-from", init_from])
     if extend:
         args_list.append("--extend")
     args = parser().parse_args(args_list)
@@ -109,3 +111,22 @@ def main(tokens: str = "1M", run_name: str = "first-run", steps: int = 100,
     train_model.with_options(gpu=gpu, secrets=secrets).remote(
         data, run_name, steps, model, batch_size, seq_len, compile_model, resume, stop_after, save_every, extend)
 
+
+
+@app.local_entrypoint()
+def midtrain(data_path: str = "/storage/data/midtrain-100000000-seed2718",
+             checkpoint: str = "/storage/runs/100m-1b-42k/checkpoint-58000.pt",
+             run_name: str = "midtrain-100m-58k-b32-s1024", steps: int = 2991, model: str = "100m",
+             batch_size: int = 32, seq_len: int = 1024, gpu: str = "L40S",
+             compile_model: bool = True, resume: bool = False, lr: float = 0.0001,
+             stop_after: int = 0, save_every: int = 250):
+    """Explicitly launch a new weights-only run on an already prepared corpus."""
+    if gpu not in {"L4", "L40S", "A100-40GB", "A100-80GB", "H100", "RTX-PRO-6000"}:
+        raise ValueError("Unsupported GPU")
+    if not data_path.startswith("/storage/data/midtrain-"):
+        raise ValueError("Select a prepared midtraining data directory")
+    if Path(checkpoint).parent.name == run_name:
+        raise ValueError("Choose a distinct new run name, not the base run")
+    train_model.with_options(gpu=gpu).remote(
+        data_path, run_name, steps, model, batch_size, seq_len, compile_model,
+        resume, stop_after, save_every, False, "" if resume else checkpoint, lr)

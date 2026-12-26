@@ -94,7 +94,13 @@ print(ids[:16])
 
 The first pretrained model is **First Light 174M**, formal id `first-light-174m-pretrained`.
 It is the original pretrained checkpoint, with 174,393,232 parameters. It is not
-instruction-tuned. A later base model will use the base stage name.
+instruction-tuned.
+
+The first midtraining experiment is **First Light 174M Base-0**, formal id `first-light-174m-base-0`.
+The frozen base for V1 post-training is **First Light 174M V1 Base**, formal id
+`first-light-174m-v1-base`. It branches directly from the step 58,000 pretrained
+checkpoint and uses the balanced 98M-token training mix. Both are preserved.
+V1 Base is the default for local generation and evaluation.
 
 ## Export a checkpoint
 
@@ -102,10 +108,10 @@ Training checkpoints keep optimizer state for resume. To write a serving copy wi
 weights, architecture settings and the pinned tokenizer:
 
 ```bash
-python -m scripts.export runs/100m-1b-42k/latest.pt
+python -m scripts.export runs/midtrain-balanced-58k-b32-s1024/latest.pt
 ```
 
-This writes `runs/100m-1b-42k/hf/` with `config.json`, `model.safetensors` and the
+This writes `runs/midtrain-balanced-58k-b32-s1024/hf/` with `config.json`, `model.safetensors` and the
 tokenizer files. Reload it with `llm.export.load_huggingface`. Pass
 `backend="torch"` when loading on a machine without the CUDA FLA kernels. GGUF
 and vLLM need architecture support for the attention and DeltaNet hybrid, so
@@ -114,10 +120,10 @@ start from this Hugging Face directory once that support exists.
 On Apple Silicon, run the exported model with MLX:
 
 ```bash
-python -m scripts.generate runs/100m-1b-42k/hf-58000 --prompt "The history of mathematics" --temperature 0
+python -m scripts.generate runs/midtrain-balanced-58k-b32-s1024/hf --prompt "The history of mathematics" --temperature 0
 ```
 
-## Evaluate the pretrained model
+## Evaluate the base model
 
 Stock Hugging Face, vLLM and `lm-eval` loaders cannot run this architecture yet.
 Use the local zero-shot harness instead. Install the eval extra once:
@@ -126,17 +132,17 @@ Use the local zero-shot harness instead. Install the eval extra once:
 uv sync --extra mlx --extra eval
 ```
 
-Then score First Light 174M on the usual small-model suite:
+Then score First Light 174M V1 Base on the usual small-model suite:
 
 ```bash
-python -m scripts.eval runs/100m-1b-42k/hf-58000
+python -m scripts.eval runs/midtrain-balanced-58k-b32-s1024/hf
 ```
 
 The default tasks are HellaSwag (`acc_norm`), PIQA (`acc`), ARC-Easy (`acc`) and
 LAMBADA (`acc`). Add `--limit 32` for a short check. These are likelihood
 comparisons, not chat or instruction tests. Chance is 25% on HellaSwag and
 ARC-Easy, 50% on PIQA, and near 0% on LAMBADA. Math, code and MMLU-style
-exams are not informative for this pretrained checkpoint.
+exams are not informative for this base checkpoint.
 
 ## Run a fresh training job on Modal
 

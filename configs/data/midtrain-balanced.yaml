@@ -1,0 +1,49 @@
+# Balanced rerun from 58k: 65% fresh general/expository/prose, 15% code/math, 20% original-train replay.
+education:
+  weight: 25
+  repo: HuggingFaceFW/fineweb-edu
+  revision: 87f09149ef4734204d70ed1d046ddc9ca3f2b8f9
+  files: sample/100BT/*.parquet
+web:
+  weight: 15
+  repo: HuggingFaceFW/fineweb
+  revision: 9bb295ddab0e05d785b879661af7260fed5140fc
+  files: sample/10BT/*.parquet
+prose:
+  weight: 15
+  repo: manu/project_gutenberg
+  revision: 164853d214065df26a630ee1ab91a0c39e461caf
+  files: data/en-*.parquet
+  batch_size: 4
+  max_document_tokens: 16384
+  interior_excerpt: true
+reference:
+  weight: 5
+  repo: wikimedia/wikipedia
+  revision: b04c8d1ceb2f5cd4588862100d08de323dccfbaa
+  files: 20231101.en/train-*.parquet
+textbooks:
+  weight: 5
+  repo: HuggingFaceTB/smollm-corpus
+  revision: 846c850175f841634a9bbee79c75b0d17746c8d9
+  files: cosmopedia-v2/*.parquet
+code:
+  weight: 10
+  repo: codeparrot/github-code-clean
+  revision: c48d40f9e70f0196f8236901ee35807f7d6c44c0
+  files: data/train-*.parquet
+  column: code
+  licenses:
+  - mit
+  - apache-2.0
+  - bsd-2-clause
+  - bsd-3-clause
+  - isc
+math:
+  weight: 5
+  repo: HuggingFaceTB/finemath
+  revision: e92b25a616738fe95dc186b64dfb19f9c8525594
+  files: finemath-4plus/train-*.parquet
+replay:
+  weight: 20
+  kind: original_train

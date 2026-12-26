@@ -36,7 +36,9 @@ def parser():
     p.add_argument("--allow-seq-len-change", action="store_true", help="Permit a different sequence length when resuming")
     p.add_argument("--allow-batch-change", action="store_true", help="Permit a different batch size when resuming")
     p.add_argument("--extend", action="store_true", help="Extend a resumed run to a higher total step target")
-    p.add_argument("--resume", action="store_true", help="Continue run-dir/latest.pt")
+    init = p.add_mutually_exclusive_group()
+    init.add_argument("--resume", action="store_true", help="Continue run-dir/latest.pt")
+    init.add_argument("--init-from", type=Path, help="Initialize model weights only from a checkpoint, using a new run and fresh optimizer/schedule")
     return p
 
 

@@ -10,7 +10,7 @@ from llm.tokenizer import get_tokenizer
 
 def parser():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("model", type=Path, nargs="?", default=Path("runs/100m-1b-42k/hf-58000"))
+    p.add_argument("model", type=Path, nargs="?", default=Path("runs/midtrain-balanced-58k-b32-s1024/hf"))
     p.add_argument("--tasks", nargs="+", default=["hellaswag", "piqa", "arc_easy", "lambada"],
                    choices=sorted(TASKS))
     p.add_argument("--limit", type=int, help="Score only the first N examples of each task")
