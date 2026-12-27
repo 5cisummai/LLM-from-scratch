@@ -39,7 +39,7 @@ class GatedDeltaNet(nn.Module):
         values = d.value_dim * d.n_heads
         self.sizes = (width, width, values)
         self.qkv = nn.Linear(config.d_model, sum(self.sizes), bias=False)
-        self.conv = CausalConv(sum(self.sizes), d.conv_kernel_size)
+        self.conv = CausalConv(sum(self.sizes), d.conv_kernel_size, use_fla=self.backend == "fla")
         self.controls = nn.Linear(config.d_model, 2 * d.n_heads, bias=False)
         # Start with a range of memory timescales. Invert softplus for the step bias.
         self.log_rate = nn.Parameter(torch.empty(d.n_heads).uniform_(1, 16).log())
