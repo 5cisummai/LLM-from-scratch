@@ -10,7 +10,7 @@ from llm.model import LanguageModel, ModelConfig
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", default="configs/model/100m.yaml")
+    parser.add_argument("--model", default="configs/model/200m.yaml")
     parser.add_argument("--batch-size", type=int, default=2)
     parser.add_argument("--seq-len", type=int, default=64)
     parser.add_argument("--precision", choices=["bf16", "fp16"], default="bf16")

@@ -1,8 +1,8 @@
-# First Light 174M Base-0
+# First Light 174M v0.1 Base-0
 
-Formal id: `first-light-174m-base-0`
+Formal id: `first-light-174m-v0.1-base-0`
 
-Display name: First Light 174M Base-0
+Display name: First Light 174M v0.1 Base-0
 
 Stage: base-0
 

@@ -22,10 +22,11 @@ every 2,000 steps by default and at completion. A stopped run resumes from its m
 committed checkpoint. A killed container can lose any uncommitted progress.
 No two runs should write to the same run name concurrently.
 
-Choose a unique run name and settings. The following is a larger, paid example:
+Choose a unique run name and settings. The following paid example uses the
+212M-parameter `200m` preset.
 
 ```bash
-modal run --detach scripts/modal_train.py --run-name experiment-01 --model 100m \
+modal run --detach scripts/modal_train.py --run-name experiment-01 --model 200m \
   --tokens 1M --steps 10000 --batch-size 8 --seq-len 64 --gpu L40S
 ```
 
@@ -60,14 +61,14 @@ change the processing target or guarantee faster streaming.
 Example requested configuration:
 
 ```bash
-modal run --detach scripts/modal_train.py --run-name 100m-1b-42k \
-  --model 100m --tokens 1B --steps 42000 --batch-size 48 --seq-len 512 \
+modal run --detach scripts/modal_train.py --run-name 200m-1b-42k \
+  --model 200m --tokens 1B --steps 42000 --batch-size 48 --seq-len 512 \
   --gpu L40S --hf-secret huggingface-secret --save-every 2000
 ```
 
 This processes 1.032192B input token positions, sampling the training split with
 replacement. The 1B dataset includes a validation split, and may be read multiple
-times. A two-step L40S test completed with validation microbatching. Longer-run speed and stability still need measurement.
+times. Speed and stability for the 200m configuration still need measurement.
 An individual function has a 24-hour timeout. If training is interrupted or hits
 that limit, rerun the same command with `--resume` after the checkpoint is saved.
 The corpus preparation itself cannot resume if interrupted. Check pricing and a

@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from llm.inference import generate as generate_text
 from llm.inference import load_mlx
+from llm.identity import FIRST_LIGHT_V1_BASE, FIRST_LIGHT_SFT_EPOCH_2
 from llm.tokenizer import get_tokenizer
 
 SFT_MODEL = ROOT / 'runs/sft-v1/epoch-2'
@@ -21,12 +22,12 @@ if not (args.model / 'config.json').is_file() or not (args.model / 'model.safete
 print('Loading MLX model...', flush=True)
 model, _, metadata = load_mlx(args.model)
 step = metadata.get('step')
-display_name = metadata.get('display_name', 'First Light 174M V1 Base')
-model_id = metadata.get('id', 'first-light-174m-v1-base')
+display_name = metadata.get('display_name', FIRST_LIGHT_V1_BASE['display_name'])
+model_id = metadata.get('id', FIRST_LIGHT_V1_BASE['id'])
 sft = args.model.resolve() == SFT_MODEL.resolve()
 if sft:
-    display_name = 'First Light 174M SFT · Epoch 2'
-    model_id = 'first-light-174m-sft-epoch-2'
+    display_name = FIRST_LIGHT_SFT_EPOCH_2['display_name']
+    model_id = FIRST_LIGHT_SFT_EPOCH_2['id']
 chat = sft or metadata.get('stage') == 'distill-v1'
 print('Loading tokenizer...', flush=True)
 tokenizer = get_tokenizer()

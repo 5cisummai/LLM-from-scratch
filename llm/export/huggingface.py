@@ -27,6 +27,10 @@ def export_stage(checkpoint):
     config_path = run_dir / "config.json"
     run = read_json(config_path) if config_path.is_file() else {}
     stage = run.get("stage")
+    if run_dir.name == "sft-v1" and Path(checkpoint).stem in {"epoch-1", "epoch-2"}:
+        return f"sft-{Path(checkpoint).stem}"
+    if run_dir.name == "dpo-pilot" and stage == "dpo":
+        return "dpo-pilot"
     if stage == "distill" and run_dir.name == "distill-v1":
         return "distill-v1"
     if isinstance(stage, str) and stage:

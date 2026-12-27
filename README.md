@@ -90,17 +90,27 @@ ids = np.memmap("/content/corpus/tokens-00000.bin", dtype="<u4", mode="r")
 print(ids[:16])
 ```
 
-## First Light 174M
+## First Light 174M v0.1
 
-The first pretrained model is **First Light 174M**, formal id `first-light-174m-pretrained`.
+The first pretrained model is **First Light 174M v0.1 Pretrained**, formal id `first-light-174m-v0.1-pretrained`.
 It is the original pretrained checkpoint, with 174,393,232 parameters. It is not
 instruction-tuned.
 
-The first midtraining experiment is **First Light 174M Base-0**, formal id `first-light-174m-base-0`.
-The frozen base for V1 post-training is **First Light 174M V1 Base**, formal id
-`first-light-174m-v1-base`. It branches directly from the step 58,000 pretrained
+The first midtraining experiment is **First Light 174M v0.1 Base-0**, formal id `first-light-174m-v0.1-base-0`.
+The frozen base for v0.1 post-training is **First Light 174M v0.1 Base**, formal id
+`first-light-174m-v0.1-base`. It branches directly from the step 58,000 pretrained
 checkpoint and uses the balanced 98M-token training mix. Both are preserved.
-V1 Base is the default for local generation and evaluation.
+v0.1 Base is the default for local generation and evaluation.
+
+The v0.1 family includes the following experimental post-training variants:
+
+- **First Light 174M v0.1 SFT · Epoch 1** — `first-light-174m-v0.1-sft-epoch-1`.
+- **First Light 174M v0.1 SFT · Epoch 2** — `first-light-174m-v0.1-sft-epoch-2`.
+- **First Light 174M v0.1 Distill** — `first-light-174m-v0.1-distill`.
+- **First Light 174M v0.1 DPO Pilot** — `first-light-174m-v0.1-dpo-pilot`.
+
+Internal stage keys and checkpoint/run paths retain their original names for
+reproducibility; only public model identities and metadata change.
 
 ## Export a checkpoint
 
@@ -132,7 +142,7 @@ Use the local zero-shot harness instead. Install the eval extra once:
 uv sync --extra mlx --extra eval
 ```
 
-Then score First Light 174M V1 Base on the usual small-model suite:
+Then score First Light 174M v0.1 Base on the usual small-model suite:
 
 ```bash
 python -m scripts.eval runs/midtrain-balanced-58k-b32-s1024/hf
@@ -200,7 +210,7 @@ Actual end-to-end throughput can differ. Initial kernel compilation may be slow.
 Uncheck `optimized_backend` to use the reference backend.
 
 For the command line, install `pip install 'flash-linear-attention>=0.4,<0.5'`,
-then run `python -m scripts.check_fla --model configs/model/100m.yaml` on a
+then run `python -m scripts.check_fla --model configs/model/200m.yaml` on a
 BF16 CUDA GPU. Select `--backend fla` when training. For an existing checkpoint,
 add `--resume --allow-backend-change` and keep the original training settings.
 Backend changes can cause numerical differences. Compare the measured training

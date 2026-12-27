@@ -1,6 +1,6 @@
-# First Light 174M V1 Base
+# First Light 174M v0.1 Base
 
-Formal id: `first-light-174m-v1-base`
+Formal id: `first-light-174m-v0.1-base`
 
 Stage: v1-base
 
@@ -9,7 +9,7 @@ Parameters: 174,393,232
 Checkpoint step: 2,991
 This is a continued-pretraining base model. It continues text and is not instruction-tuned.
 
-Frozen for V1 post-training; keep the checkpoint unchanged and use a new run directory for each experiment.
+Frozen for v0.1 post-training; keep the checkpoint unchanged and use a new run directory for each experiment.
 
 - Source: pretrained step 58,000, not Base-0.
 - Run: `runs/midtrain-balanced-58k-b32-s1024`.

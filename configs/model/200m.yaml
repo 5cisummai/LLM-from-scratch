@@ -1,7 +1,7 @@
-name: hybrid-100m
+name: hybrid-200m
 d_model: 768
 d_ff: 2304
-n_layers: 8
+n_layers: 12
 max_seq_len: 2048
 layer_pattern: [delta_net, delta_net, delta_net, attention]
 backend: torch

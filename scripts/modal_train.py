@@ -60,7 +60,7 @@ def train_model(data_path: str, run_name: str, steps: int, model: str,
 
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}", run_name):
         raise ValueError("run_name must contain only letters, numbers, hyphens or underscores")
-    if model not in {"tiny", "10m", "100m", "300m", "1b", "2b", "3b", "4b"}:
+    if model not in {"tiny", "10m", "200m", "300m", "1b", "2b", "3b", "4b"}:
         raise ValueError("Unknown model preset")
     os.chdir("/root/project")
     sys.path.insert(0, "/root/project")
@@ -115,8 +115,8 @@ def main(tokens: str = "1M", run_name: str = "first-run", steps: int = 100,
 
 @app.local_entrypoint()
 def midtrain(data_path: str = "/storage/data/midtrain-100000000-seed2718",
-             checkpoint: str = "/storage/runs/100m-1b-42k/checkpoint-58000.pt",
-             run_name: str = "midtrain-100m-58k-b32-s1024", steps: int = 2991, model: str = "100m",
+             checkpoint: str = "",
+             run_name: str = "midtrain-200m-b32-s1024", steps: int = 2991, model: str = "200m",
              batch_size: int = 32, seq_len: int = 1024, gpu: str = "L40S",
              compile_model: bool = True, resume: bool = False, lr: float = 0.0001,
              stop_after: int = 0, save_every: int = 250):
@@ -125,6 +125,8 @@ def midtrain(data_path: str = "/storage/data/midtrain-100000000-seed2718",
         raise ValueError("Unsupported GPU")
     if not data_path.startswith("/storage/data/midtrain-"):
         raise ValueError("Select a prepared midtraining data directory")
+    if not resume and not checkpoint:
+        raise ValueError("Provide --checkpoint from a run of the selected model")
     if Path(checkpoint).parent.name == run_name:
         raise ValueError("Choose a distinct new run name, not the base run")
     train_model.with_options(gpu=gpu).remote(
