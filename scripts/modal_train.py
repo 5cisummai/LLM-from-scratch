@@ -60,7 +60,7 @@ def train_model(data_path: str, run_name: str, steps: int, model: str,
 
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}", run_name):
         raise ValueError("run_name must contain only letters, numbers, hyphens or underscores")
-    if model not in {"tiny", "10m", "100m", "1b", "2b", "3b", "4b"}:
+    if model not in {"tiny", "10m", "100m", "300m", "1b", "2b", "3b", "4b"}:
         raise ValueError("Unknown model preset")
     os.chdir("/root/project")
     sys.path.insert(0, "/root/project")
@@ -130,3 +130,73 @@ def midtrain(data_path: str = "/storage/data/midtrain-100000000-seed2718",
     train_model.with_options(gpu=gpu).remote(
         data_path, run_name, steps, model, batch_size, seq_len, compile_model,
         resume, stop_after, save_every, False, "" if resume else checkpoint, lr)
+
+
+@app.function(image=image, gpu="L4", volumes={"/storage": volume}, timeout=86400,
+              cpu=4, memory=16384)
+def train_sft(run_name: str, stop_after: int, resume: bool, batch_size: int, grad_accum: int, second_lr: float):
+    import re
+    import sys
+
+    sys.path.insert(0, "/root/project")
+    from scripts.train_sft import BASE, DATA, parser, train
+
+    if not re.fullmatch(r"sft-[a-zA-Z0-9_-]{1,60}", run_name):
+        raise ValueError("Use a dedicated sft- run name")
+    flags = ["--checkpoint", f"/storage/{BASE}", "--data", f"/storage/{DATA}",
+             "--run-dir", f"/storage/runs/{run_name}", "--batch-size", str(batch_size),
+             "--grad-accum", str(grad_accum)]
+    if stop_after:
+        flags.extend(["--stop-after", str(stop_after)])
+    if resume:
+        flags.append("--resume")
+    if second_lr:
+        flags.extend(["--second-lr", str(second_lr)])
+    train(parser().parse_args(flags), commit=volume.commit)
+
+
+@app.local_entrypoint()
+def sft(run_name: str = "sft-v1", stop_after: int = 50, resume: bool = False,
+        batch_size: int = 4, grad_accum: int = 8, gpu: str = "L4", second_lr: float = 0.0):
+    """Pause at update 50 by default. Set --stop-after 0 to run through the epoch."""
+    train_sft.with_options(gpu=gpu).remote(run_name, stop_after, resume, batch_size, grad_accum, second_lr)
+
+
+@app.function(image=image, gpu="A10", volumes={"/storage": volume}, timeout=86400,
+              cpu=4, memory=16384)
+def distill_model(resume: bool):
+    import sys
+    sys.path.insert(0, "/root/project")
+    from scripts.train_sft import parser, train
+
+    flags = ["--checkpoint", "/storage/runs/sft-v1/epoch-2.pt",
+             "--data", "/storage/data/distill-v2",
+             "--replay", "/storage/data/sft-screened-30k",
+             "--run-dir", "/storage/runs/distill-v1", "--lr", "3e-6",
+             "--batch-size", "4", "--grad-accum", "8"]
+    if resume:
+        flags.append("--resume")
+    train(parser().parse_args(flags), commit=volume.commit)
+
+
+@app.local_entrypoint()
+def distill(resume: bool = False):
+    distill_model.remote(resume)
+
+
+@app.function(image=image, gpu="L4", volumes={"/storage": volume}, timeout=7200,
+              cpu=4, memory=16384)
+def train_dpo():
+    import sys
+
+    sys.path.insert(0, "/root/project")
+    from scripts.train_dpo import BASE, DATA, parser, train
+
+    flags = ["--checkpoint", f"/storage/{BASE}", "--data", f"/storage/{DATA}",
+             "--run-dir", "/storage/runs/dpo-pilot"]
+    train(parser().parse_args(flags), commit=volume.commit)
+
+
+@app.local_entrypoint()
+def dpo():
+    train_dpo.remote()

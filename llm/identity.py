@@ -19,7 +19,14 @@ FIRST_LIGHT_V1_BASE = {
     "stage": "v1-base",
     "parameters": FIRST_LIGHT_PARAMETERS,
 }
+FIRST_LIGHT_DISTILL_V1 = {
+    "id": "first-light-174m-distill-v1",
+    "display_name": "First Light 174M Distill V1",
+    "stage": "distill-v1",
+    "parameters": FIRST_LIGHT_PARAMETERS,
+}
 RELEASES = {
+    "distill-v1": FIRST_LIGHT_DISTILL_V1,
     "v1-base": FIRST_LIGHT_V1_BASE,
     "pretrained": FIRST_LIGHT,
     "base-0": FIRST_LIGHT_BASE_0,
@@ -49,7 +56,15 @@ def identity_for(config_name, parameters, *, stage=None):
 def model_card(identity, step=None):
     step_line = f"Checkpoint step: {step:,}\n" if isinstance(step, int) else ""
     stage = str(identity["stage"])
-    if stage == "v1-base" or stage.startswith("base"):
+    if stage == "distill-v1":
+        description = (
+            "Single-turn response distillation from First Light 174M SFT Epoch 2 "
+            "using Qwen3.5-4B answers and screened SFT replay.\n\n"
+            "Load this custom architecture with the project’s llm.inference.load_mlx. "
+            "Use BOS followed by `User: <question>\\nAssistant:\\n`. "
+            "Answers may repeat or contain factual and arithmetic errors.\n"
+        )
+    elif stage == "v1-base" or stage.startswith("base"):
         description = "This is a continued-pretraining base model. It continues text and is not instruction-tuned.\n"
     else:
         description = "This is the original pretrained model. It continues text and is not instruction-tuned.\n"

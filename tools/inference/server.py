@@ -11,8 +11,9 @@ from llm.inference import generate as generate_text
 from llm.inference import load_mlx
 from llm.tokenizer import get_tokenizer
 
+SFT_MODEL = ROOT / 'runs/sft-v1/epoch-2'
 parser = argparse.ArgumentParser()
-parser.add_argument('model', nargs='?', type=Path, default=ROOT / 'runs/midtrain-balanced-58k-b32-s1024/hf')
+parser.add_argument('model', nargs='?', type=Path, default=ROOT / 'runs/distill-v1/hf')
 parser.add_argument('--port', type=int, default=8765)
 args = parser.parse_args()
 if not (args.model / 'config.json').is_file() or not (args.model / 'model.safetensors').is_file():
@@ -22,19 +23,31 @@ model, _, metadata = load_mlx(args.model)
 step = metadata.get('step')
 display_name = metadata.get('display_name', 'First Light 174M V1 Base')
 model_id = metadata.get('id', 'first-light-174m-v1-base')
+sft = args.model.resolve() == SFT_MODEL.resolve()
+if sft:
+    display_name = 'First Light 174M SFT · Epoch 2'
+    model_id = 'first-light-174m-sft-epoch-2'
+chat = sft or metadata.get('stage') == 'distill-v1'
 print('Loading tokenizer...', flush=True)
 tokenizer = get_tokenizer()
 html = (Path(__file__).parent / 'index.html').read_bytes()
 
 def generate(data):
+    prompt = data.get('prompt', '')
+    if chat:
+        if not isinstance(prompt, str) or not prompt.strip():
+            raise ValueError('Enter a question or instruction.')
+        prompt = f'User: {prompt.strip()}\nAssistant:\n'
     text, generated_tokens = generate_text(
-        model, tokenizer, data.get('prompt', ''),
+        model, tokenizer, prompt,
         max_tokens=int(data.get('max_tokens', 64)),
         temperature=float(data.get('temperature', 0.8)),
         top_k=int(data.get('top_k', 50)),
         top_p=float(data.get('top_p', 0.95)),
         repetition_penalty=float(data.get('repetition_penalty', 1.1)),
     )
+    if chat:
+        text = text.removeprefix(prompt)
     return {'text': text, 'generated_tokens': generated_tokens, 'step': step, 'backend': 'mlx',
             'display_name': display_name, 'id': model_id}
 

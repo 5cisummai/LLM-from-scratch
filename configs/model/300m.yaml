@@ -1,0 +1,38 @@
+# 300,299,472 parameters. The trainer takes the token budget via CLI flags.
+# Prepare: python -m scripts.prepare_data --tokens 10B
+# Train: python -m scripts.train --model configs/model/300m.yaml --data data/tokenized/10000000000 --run-dir runs/300m-10b --device cuda --backend fla --batch-size 4 --seq-len 1024 --grad-accum 8 --steps 305176 --save-every 2000 --eval-every 500
+# 4 x 1024 x 8 x 305176 = 10,000,007,168 sampled tokens (rounded up to a full update).
+name: hybrid-300m
+d_model: 896
+d_ff: 2240
+n_layers: 16
+max_seq_len: 2048
+layer_pattern: [delta_net, delta_net, delta_net, attention]
+backend: torch
+
+attention:
+  n_heads: 14
+  n_kv_heads: 2
+  head_dim: 64
+  qk_norm: true
+  output_gate: true
+  position_encoding: rope
+
+delta_net:
+  n_heads: 14
+  head_dim: 64
+  expand_v: 2.0
+  conv_kernel_size: 4
+  output_gate: true
+  position_encoding: none
+
+mtp:
+  enabled: false
+  num_heads: 1
+  loss_weight: 0.1
+
+rope_theta: 1000000
+norm_eps: 0.000001
+tie_embeddings: true
+init_std: 0.02
+scale_residual: true

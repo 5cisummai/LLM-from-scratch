@@ -27,6 +27,8 @@ def export_stage(checkpoint):
     config_path = run_dir / "config.json"
     run = read_json(config_path) if config_path.is_file() else {}
     stage = run.get("stage")
+    if stage == "distill" and run_dir.name == "distill-v1":
+        return "distill-v1"
     if isinstance(stage, str) and stage:
         return stage
     if run_dir.name == V1_BASE_RUN:
