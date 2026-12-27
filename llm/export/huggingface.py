@@ -72,7 +72,7 @@ def load_huggingface(path, *, backend=None):
     config_data = read_json(path / "config.json")
     if config_data.get("model_type") != MODEL_TYPE:
         raise ValueError(f"Expected model_type {MODEL_TYPE!r} in {path / 'config.json'}")
-    config = config_from_mapping({key: config_data[key] for key in CONFIG_FIELDS})
+    config = config_from_mapping({key: config_data[key] for key in CONFIG_FIELDS if key in config_data})
     if backend is not None:
         config = config_from_mapping({**asdict(config), "backend": backend})
     weights = load_file(path / "model.safetensors")

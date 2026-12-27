@@ -25,7 +25,11 @@ class DecoderBlock(nn.Module):
         self.mlp_norm = RMSNorm(config.d_model, eps=config.norm_eps)
         self.mlp = SwiGLU(config.d_model, config.d_ff)
 
-    def forward(self, x, state, offset, use_cache):
-        mixed, cache = self.mixer(self.mixer_norm(x), state, offset, use_cache)
+    def forward(self, x, state, offset, use_cache, shared_kv=None):
+        args = (self.mixer_norm(x), state, offset, use_cache)
+        if shared_kv is None:
+            mixed, cache = self.mixer(*args)
+        else:
+            mixed, cache = self.mixer(*args, shared_kv=shared_kv)
         x = x + mixed
         return x + self.mlp(self.mlp_norm(x)), cache

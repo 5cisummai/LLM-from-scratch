@@ -3,6 +3,7 @@ import argparse
 from pathlib import Path
 
 from llm.inference import generate, load_mlx
+from llm.model.recurrence import EFFORTS
 from llm.tokenizer import get_tokenizer
 
 
@@ -16,6 +17,9 @@ def main():
     parser.add_argument("--top-p", type=float, default=0.95)
     parser.add_argument("--repetition-penalty", type=float, default=1.0,
                         help="1 disables the penalty. Values above 1 discourage repeated tokens.")
+    effort = parser.add_mutually_exclusive_group()
+    effort.add_argument("--effort", type=str.lower, choices=EFFORTS)
+    effort.add_argument("--iterations", type=int, choices=range(1, 6))
     args = parser.parse_args()
     try:
         model, _, metadata = load_mlx(args.model)
@@ -23,6 +27,7 @@ def main():
             model, get_tokenizer(), args.prompt, max_tokens=args.max_tokens,
             temperature=args.temperature, top_k=args.top_k, top_p=args.top_p,
             repetition_penalty=args.repetition_penalty,
+            num_iterations=EFFORTS.get(args.effort, args.iterations),
         )
     except (FileNotFoundError, ValueError) as error:
         raise SystemExit(str(error)) from error

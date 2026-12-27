@@ -5,7 +5,7 @@ import mlx.core as mx
 
 
 def generate(model, tokenizer, prompt, *, max_tokens=64, temperature=0.8, top_k=50, top_p=0.95,
-             repetition_penalty=1.0):
+             repetition_penalty=1.0, num_iterations=None):
     if not isinstance(prompt, str) or len(prompt) > 20000:
         raise ValueError("Prompt must be text with at most 20,000 characters.")
     if not (1 <= max_tokens <= 256 and math.isfinite(temperature) and 0 <= temperature <= 2
@@ -19,7 +19,7 @@ def generate(model, tokenizer, prompt, *, max_tokens=64, temperature=0.8, top_k=
     cache = None
     generated = []
     for _ in range(max_tokens):
-        logits, cache = model(tokens, cache=cache, use_cache=True)
+        logits, cache = model(tokens, cache=cache, use_cache=True, num_iterations=num_iterations)
         token = sample(logits[0, -1], temperature, top_k, top_p, ids + generated, repetition_penalty)
         if token == tokenizer.eos_id:
             break

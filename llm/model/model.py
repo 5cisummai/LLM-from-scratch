@@ -1,5 +1,8 @@
 from dataclasses import dataclass
 
+from llm.model.recurrence import run_decoder
+from torch.utils.checkpoint import checkpoint
+
 import torch
 from torch import Tensor, nn
 from torch.nn import functional as F
@@ -34,6 +37,8 @@ class LanguageModel(nn.Module):
         self.layers = nn.ModuleList(
             DecoderBlock(config, pattern[i % len(pattern)]) for i in range(config.n_layers)
         )
+        if config.recurrence:
+            self.recur_proj = nn.Linear(2 * config.d_model, config.d_model, bias=False)
         self.norm = RMSNorm(config.d_model, eps=config.norm_eps)
         self.lm_head = nn.Linear(config.d_model, config.vocab_size, bias=False)
         if config.tie_embeddings:
@@ -48,7 +53,7 @@ class LanguageModel(nn.Module):
 
     def _initialize(self):
         std = self.config.init_std
-        residual_std = std / (2 * len(self.layers))**0.5 if self.config.scale_residual else std
+        residual_std = std / (2 * self.config.effective_layers())**0.5 if self.config.scale_residual else std
         residual = {layer.mixer.out for layer in self.layers} | {layer.mlp.down for layer in self.layers}
         nn.init.normal_(self.embedding.weight, std=std)
         for module in self.modules():
@@ -59,9 +64,10 @@ class LanguageModel(nn.Module):
         return sum(p.numel() for p in self.parameters())
 
     def forward(self, input_ids: Tensor, labels: Tensor | None = None, *,
-                cache: ModelCache | None = None, use_cache=False, return_mtp=False) -> ModelOutput:
+                cache: ModelCache | None = None, use_cache=False, return_mtp=False,
+                num_iterations=None, checkpoint_core=False) -> ModelOutput:
         """Pass unshifted labels (usually input_ids). Cache is for contiguous inference chunks."""
-        offset = cache.length if cache is not None else 0
+        offset = cache.length if cache else 0
         if input_ids.ndim != 2 or not input_ids.size(1):
             raise ValueError("Expected nonempty [batch, time] input_ids")
         length = offset + input_ids.size(1)
@@ -69,17 +75,13 @@ class LanguageModel(nn.Module):
             raise ValueError("Sequence exceeds max_seq_len")
         if cache is not None:
             use_cache = True
-            if len(cache.layers) != len(self.layers):
-                raise ValueError("Cache layer count mismatch")
         if labels is not None and (use_cache or labels.shape != input_ids.shape or length < 2):
             raise ValueError("Training requires matching unshifted labels, >=2 tokens and no cache")
 
-        x = self.embedding(input_ids)
-        states = []
-        for i, layer in enumerate(self.layers):
-            x, state = layer(x, cache.layers[i] if cache else None, offset, use_cache)
-            if use_cache:
-                states.append(state)
+        x, states, count = run_decoder(
+            self, self.embedding(input_ids), cache, use_cache, num_iterations,
+            torch.cat, checkpoint if checkpoint_core and self.training and not use_cache else None,
+        )
         x = self.norm(x)
         logits = self.lm_head(x)
         loss = prediction_loss(logits, labels, 1) if labels is not None else None
@@ -96,4 +98,4 @@ class LanguageModel(nn.Module):
         if auxiliary:
             loss = loss + self.config.mtp.loss_weight * torch.stack(auxiliary).mean()
         return ModelOutput(logits, loss, tuple(drafts),
-                           ModelCache(length, tuple(states)) if use_cache else None)
+                           ModelCache(length, states, count) if use_cache else None)

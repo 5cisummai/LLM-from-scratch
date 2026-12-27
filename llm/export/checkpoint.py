@@ -5,7 +5,7 @@ from pathlib import Path
 import torch
 
 from llm.model import ModelConfig
-from llm.model.config import AttentionConfig, DeltaConfig, MTPConfig
+from llm.model.config import AttentionConfig, DeltaConfig, MTPConfig, RecurrenceConfig
 
 
 @dataclass(frozen=True)
@@ -21,7 +21,7 @@ def config_from_mapping(data):
     values = dict(data)
     values["layer_pattern"] = tuple(values["layer_pattern"])
     for key, schema in (("attention", AttentionConfig), ("delta_net", DeltaConfig),
-                        ("mtp", MTPConfig)):
+                        ("recurrence", RecurrenceConfig), ("mtp", MTPConfig)):
         section = values.get(key)
         if isinstance(section, dict):
             values[key] = schema(**section)

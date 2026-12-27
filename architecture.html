@@ -22,7 +22,7 @@ dd{font-variant-numeric:tabular-nums;font-weight:650;margin:0}
 #strip{display:flex;gap:3px;margin:12px 0}
 #strip span,i{border:1px solid;border-radius:3px;background:#c7f4bb;border-color:#317129}
 #strip span{flex:1;height:25px}
-#strip span:nth-child(4n),i.pink{background:#f6c4ef;border-color:#972375}
+#strip span.pink,i.pink{background:#f6c4ef;border-color:#972375}
 i{display:inline-block;width:12px;height:12px;margin-right:6px}
 p{font-size:14px;color:#484e58}
 #legend{display:flex;justify-content:space-between;font-size:14px}
@@ -40,6 +40,16 @@ h1{margin-bottom:12px;font-size:29px}
 <label for="variant">Model configuration</label>
 <select id="variant"></select>
 <a id="file"></a>
+<div id="effort-control" hidden>
+<label for="effort">Reasoning effort</label>
+<select id="effort">
+<option value="1">1 · Instant / Minimal</option>
+<option value="2">2 · Low</option>
+<option value="3" selected>3 · Medium</option>
+<option value="4">4 · High</option>
+<option value="5">5 · Max</option>
+</select>
+</div>
 </header>
 <section aria-live="polite">
 <dl id="specs"></dl>
@@ -47,7 +57,8 @@ h1{margin-bottom:12px;font-size:29px}
 <div id="strip" aria-hidden="true"></div>
 <div id="legend"></div>
 <p id="summary"></p>
-<p>Each layer has its own weights. The embedding and LM head share one vocabulary matrix.</p>
+<p id="weights"></p>
+<p>The embedding and LM head share one vocabulary matrix.</p>
 </section>
 </aside>
 <figure>
@@ -68,32 +79,45 @@ const presets = {
   '10m': [224, 544, 12, 1024, 4, 1, 56, 37540456],
   '200m': [768, 2304, 12, 2048, 12, 3, 64, 211945944],
   '300m': [896, 2240, 16, 2048, 14, 2, 64, 300299472],
+  '300m-looped': [896, 6400, 8, 2048, 14, 2, 64, 299129896, ['DD','DDDA','DA']],
   '1b': [1536, 4608, 24, 4096, 12, 3, 128, 1098653616],
   '2b': [2048, 6144, 28, 8192, 16, 4, 128, 2131322528],
+  '2b-looped': [2048, 14208, 16, 8192, 16, 4, 128, 2132482432, ['DDDA','DDDADDDA','DDDA']],
   '3b': [2560, 7680, 28, 8192, 20, 4, 128, 3242608968],
   '4b': [2816, 7680, 32, 8192, 22, 2, 128, 4168863520]
 };
 const $ = id => document.getElementById(id);
 const fmt = n => n.toLocaleString('en-US');
-const label = key => key==='tiny' ? 'Tiny' : key.toUpperCase();
+const label = key => key==='tiny' ? 'Tiny' : key.toUpperCase().replace('-LOOPED',' Looped');
 for(const key of Object.keys(presets)){
   $('variant').add(new Option('Hybrid '+label(key),key));
 }
 $('variant').value='3b';
 $('variant').onchange=render;
+$('effort').onchange=render;
 function render(){
   const key=$('variant').value;
-  const [width,ff,layers,context,heads,kv,dim,count]=presets[key];
+  const [width,ff,layers,context,heads,kv,dim,count,stages]=presets[key];
+  $('effort-control').hidden=!stages;
+  const loops=Number($('effort').value);
+  const sequence=stages ? stages[0]+stages[1].repeat(loops)+stages[2] : 'DDDA'.repeat(layers/4);
+  const attention=sequence.split('A').length-1;
   const repeats=layers/4;
   $('file').textContent=$('file').href='configs/model/'+key+'.yaml';
   $('specs').innerHTML=Object.entries({
-    'Parameters':count,'Decoder layers':layers,'Hidden width':width,
+    'Parameters':count,...(stages ? {'Unique layers':layers,'Effective layers':sequence.length} : {'Decoder layers':layers}),
+    'Hidden width':width,
     'SwiGLU width':ff,'Context length':context,'Head dimension':dim,
     'Vocabulary':129280
   }).map(([name,n])=>`<div><dt>${name}</dt><dd>${fmt(n)}</dd></div>`).join('');
-  $('strip').innerHTML='<span></span>'.repeat(layers);
-  $('legend').innerHTML=`<span><i></i>${3*repeats} DeltaNet</span><span><i class="pink"></i>${repeats} Gated GQA</span>`;
-  $('summary').textContent=`Three Gated DeltaNet layers followed by one full attention layer, for ${repeats} four-layer ${repeats===1?'group':'groups'}.`;
+  $('strip').innerHTML=[...sequence].map(kind=>`<span class="${kind==='A'?'pink':''}"></span>`).join('');
+  $('legend').innerHTML=`<span><i></i>${sequence.length-attention} DeltaNet</span><span><i class="pink"></i>${attention} Gated GQA</span>`;
+  $('weights').textContent=stages
+    ? 'Core weights are shared. Each pass keeps separate DeltaNet memory and convolution history. '+(key==='2b-looped'?'Core attention reuses keys and values from pass 1.':'Each pass has its own attention KV cache.')
+    : 'Each layer has its own weights.';
+  $('summary').textContent=stages
+    ? `Prelude ${stages[0].length} + core ${stages[1].length} × ${loops} + coda ${stages[2].length} = ${sequence.length} layers. Each pass combines the working state with the original prelude output.`
+    : `Three Gated DeltaNet layers followed by one full attention layer, for ${repeats} four-layer ${repeats===1?'group':'groups'}.`;
   $('description').textContent=`Hybrid ${label(key)}. ${$('summary').textContent} Each layer uses two pre-normalized residual connections and a SwiGLU feed-forward network.`;
   let svg='';
   function box(x,y,w,h,fill,stroke='#101010',r=8,b=2.5){
@@ -123,30 +147,62 @@ function render(){
   for(let j=0;j<3;j++)for(let i=0;i<5;i++){
     box(74+j*126+i*20,157,20,17,['#aaa','#eee','#555','#ccc','#888'][(i+2*j)%5],'#111',0,1.5);
   }
-  down(145,155);down(175,218);
-  box(33,220,434,425,'#81adeb','#528ad8',9,2);
-  for(let i=Math.min(2,repeats-1);i>=0;i--)box(44+i*5,230+i*5,402,394,'white','#111',0,3);
-  box(33,186,106,30,'#235abc','#235abc',6);
-  text(86,207,repeats+'× group',16,'white');
-  text(250,255,'Decoder layer',20);
-  path('M250 264V289');
-  norm(289);
-  path('M250 321V333H168V347',true);path('M250 333H356V347',true);
-  box(92,350,153,80,'#c7f4bb','#317129');
-  box(279,350,153,80,'#f6c4ef','#972375');
-  text(168,369,'LAYERS 1–3',12,'#285c22');text(356,369,'LAYER 4',12,'#812064');
-  text(168,393,'Gated DeltaNet',17);text(356,393,'Gated GQA',17);
-  text(168,415,heads+' heads · NoPE',15,'#111',500);
-  text(356,415,heads+' Q / '+kv+' KV · RoPE',15,'#111',500);
-  text(262,396,'or',15,'#333',500);
-  path('M168 430V443H356V430');path('M250 443V455');
-  residual(272,469);
-  path('M250 483V506');
-  norm(506);down(538,552);
-  box(106,554,288,38,'#dc493b');
-  text(250,579,'SwiGLU · '+fmt(ff),18,'white');
-  path('M250 592V594');residual(494,608);
-  down(624,663);norm(665);down(697,717);
+  down(145,155);
+  if(stages){
+    function stage(y,name,pattern){
+      text(250,y,name,18);
+      const w=328/pattern.length;
+      [...pattern].forEach((kind,i)=>{
+        const x=86+i*w, a=kind==='A';
+        box(x+2,y+10,w-4,33,a?'#f6c4ef':'#c7f4bb',a?'#972375':'#317129',5,1.5);
+        text(x+w/2,y+32,pattern.length>4?kind:(a?'GQA':'DeltaNet'),15);
+      });
+    }
+    down(175,190);
+    stage(209,'Prelude',stages[0]);
+    down(252,284);
+    box(126,286,248,32,'white');
+    text(250,308,'Anchor e · initial state = e',16);
+    down(318,365);
+    box(68,341,364,171,'#e7f1ff','#528ad8');
+    box(106,367,288,42,'white');
+    text(250,393,`[state, e]  ·  ${fmt(width*2)} → ${fmt(width)}`,17);
+    down(409,426);
+    stage(445,`Shared core × ${loops}`,stages[1]);
+    if(loops>1)path('M250 499H447V388H396',true);
+    path('M126 302H51V388H104',true);
+    down(488,533);
+    stage(552,'Coda',stages[2]);
+    text(250,620,`D · DeltaNet ${heads} heads, NoPE     A · GQA ${heads} Q / ${kv} KV, RoPE`,15);
+    text(250,643,`Each layer · pre-norm residuals + SwiGLU ${fmt(ff)}`,15);
+    down(648,663);
+  }else{
+    down(175,218);
+    box(33,220,434,425,'#81adeb','#528ad8',9,2);
+    for(let i=Math.min(2,repeats-1);i>=0;i--)box(44+i*5,230+i*5,402,394,'white','#111',0,3);
+    box(33,186,106,30,'#235abc','#235abc',6);
+    text(86,207,repeats+'× group',16,'white');
+    text(250,255,'Decoder layer',20);
+    path('M250 264V289');
+    norm(289);
+    path('M250 321V333H168V347',true);path('M250 333H356V347',true);
+    box(92,350,153,80,'#c7f4bb','#317129');
+    box(279,350,153,80,'#f6c4ef','#972375');
+    text(168,369,'LAYERS 1–3',12,'#285c22');text(356,369,'LAYER 4',12,'#812064');
+    text(168,393,'Gated DeltaNet',17);text(356,393,'Gated GQA',17);
+    text(168,415,heads+' heads · NoPE',15,'#111',500);
+    text(356,415,heads+' Q / '+kv+' KV · RoPE',15,'#111',500);
+    text(262,396,'or',15,'#333',500);
+    path('M168 430V443H356V430');path('M250 443V455');
+    residual(272,469);
+    path('M250 483V506');
+    norm(506);down(538,552);
+    box(106,554,288,38,'#dc493b');
+    text(250,579,'SwiGLU · '+fmt(ff),18,'white');
+    path('M250 592V594');residual(494,608);
+    down(624,663);
+  }
+  norm(665);down(697,717);
   box(70,719,360,53,'#68696b');
   text(250,742,'LM head',20,'white');text(250,762,fmt(width)+' × 129,280 · tied',15,'white',500);
   down(772,812);

@@ -19,3 +19,4 @@ class DeltaState:
 class ModelCache:
     length: int
     layers: tuple[AttentionState | DeltaState, ...]
+    num_iterations: int = 1

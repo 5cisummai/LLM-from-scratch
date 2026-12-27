@@ -40,6 +40,16 @@ class MTPConfig:
 
 
 @dataclass(frozen=True)
+class RecurrenceConfig:
+    prelude_layers: int
+    core_layers: int
+    coda_layers: int
+    num_iterations: int = 3
+    max_iterations: int = 5
+    share_kv: bool = False
+
+
+@dataclass(frozen=True)
 class ModelConfig:
     name: str
     d_model: int
@@ -58,6 +68,21 @@ class ModelConfig:
     tie_embeddings: bool = True
     backend: str = "torch"
 
+    recurrence: RecurrenceConfig | None = None
+
+    def iterations(self, count=None):
+        r = self.recurrence
+        if count is None:
+            return r.num_iterations if r else 1
+        limit = r.max_iterations if r else 1
+        if type(count) is not int or not 1 <= count <= limit:
+            raise ValueError(f"Expected iterations between 1 and {limit}")
+        return count
+
+    def effective_layers(self, count=None):
+        repeats = self.iterations(count) - 1
+        return self.n_layers + (repeats * self.recurrence.core_layers if self.recurrence else 0)
+
     @classmethod
     def from_yaml(cls, path: str | Path):
         data = yaml.safe_load(Path(path).read_text())
@@ -65,13 +90,13 @@ class ModelConfig:
             raise ValueError("Expected a YAML mapping with a layer_pattern list")
         data["layer_pattern"] = tuple(data["layer_pattern"])
         for key, schema in (("attention", AttentionConfig), ("delta_net", DeltaConfig),
-                            ("mtp", MTPConfig)):
-            if key in data:
+                            ("recurrence", RecurrenceConfig), ("mtp", MTPConfig)):
+            if data.get(key) is not None:
                 data[key] = schema(**data[key])
         return cls(**data)
 
     def __post_init__(self):
-        for section in (self, self.attention, self.delta_net, self.mtp):
+        for section in (self, self.attention, self.delta_net, self.mtp, self.recurrence):
             if section is None:
                 continue
             for spec in fields(section):
@@ -83,6 +108,12 @@ class ModelConfig:
                 if spec.type is float and (type(value) not in (int, float)
                                            or not isfinite(value) or value <= 0):
                     raise ValueError(f"{spec.name} must be finite and positive")
+        r = self.recurrence
+        if r:
+            if r.prelude_layers + r.core_layers + r.coda_layers != self.n_layers:
+                raise ValueError("Recurrence sections must sum to n_layers")
+            if not r.num_iterations <= r.max_iterations <= 5:
+                raise ValueError("Expected num_iterations <= max_iterations <= 5")
         if self.backend not in ("torch", "fla"):
             raise ValueError("backend must be torch or fla")
         if not self.layer_pattern or self.n_layers % len(self.layer_pattern):

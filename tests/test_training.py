@@ -92,6 +92,26 @@ class TrainingTests(unittest.TestCase):
             "--log-every", "1", "--sample-tokens", "0", "--eval-batches", "1", *extra])
         train(args)
 
+    def test_looped_resume_and_validation(self):
+        from dataclasses import replace
+        from llm.model import ModelConfig, RecurrenceConfig
+
+        small = replace(ModelConfig.from_yaml("configs/model/tiny.yaml"), vocab_size=128,
+                        layer_pattern=("delta_net", "delta_net", "attention", "attention"),
+                        recurrence=RecurrenceConfig(1, 2, 1, share_kv=True))
+        with patch("llm.training.trainer.ModelConfig.from_yaml", return_value=small), patch(
+                "llm.training.trainer.VOCAB_SIZE", 128):
+            self.run_training("loop", "--checkpoint-core", "--stop-after", "2")
+            self.run_training("loop", "--checkpoint-core", "--resume")
+            self.run_training("continuous")
+        resumed = torch.load(self.root / "loop/latest.pt", weights_only=True)
+        continuous = torch.load(self.root / "continuous/latest.pt", weights_only=True)
+        for key, value in resumed["model"].items():
+            torch.testing.assert_close(value, continuous["model"][key], rtol=0, atol=0)
+        events = EventAccumulator(str(self.root / "loop/events")).Reload()
+        for i in range(1, 6):
+            self.assertEqual(events.Scalars(f"val/loss_iterations_{i}")[-1].step, 4)
+
     def test_compile_checkpoint_resume(self):
         from dataclasses import replace
         from llm.model import ModelConfig

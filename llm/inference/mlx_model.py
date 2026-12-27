@@ -1,6 +1,8 @@
 """MLX reference implementation of the hybrid attention and DeltaNet model."""
 from dataclasses import dataclass
 
+from llm.model.recurrence import run_decoder
+
 import mlx.core as mx
 import mlx.nn as nn
 
@@ -21,6 +23,7 @@ class DeltaState:
 class ModelCache:
     length: int
     layers: tuple
+    num_iterations: int = 1
 
 
 class RMSNorm(nn.Module):
@@ -50,7 +53,7 @@ class Rotary(nn.Module):
             rotated = mx.concatenate((a * cos - b * sin, b * cos + a * sin), axis=-1)
             return rotated.astype(x.dtype)
 
-        return rotate(q), rotate(k)
+        return rotate(q), rotate(k) if k is not None else None
 
 
 class CausalConv(nn.Module):
@@ -85,28 +88,37 @@ class GatedGQA(nn.Module):
         self.k_norm = RMSNorm(self.dim, config.norm_eps) if attention.qk_norm else None
         self.rope = Rotary(self.dim, config.rope_theta) if attention.position_encoding == "rope" else None
 
-    def __call__(self, x, state, offset, use_cache):
+    def __call__(self, x, state, offset, use_cache, shared_kv=None):
         batch, length, _ = x.shape
-        q, k, v = mx.split(self.qkv(x), (self.sizes[0], self.sizes[0] + self.sizes[1]), axis=-1)
-        q = q.reshape(batch, length, self.heads, self.dim)
-        k = k.reshape(batch, length, self.kv_heads, self.dim)
-        v = v.reshape(batch, length, self.kv_heads, self.dim)
-        if self.q_norm is not None:
-            q, k = self.q_norm(q), self.k_norm(k)
-        if self.rope is not None:
-            q, k = self.rope(q, k, offset)
-        q, k, v = (tensor.transpose(0, 2, 1, 3) for tensor in (q, k, v))
+        if shared_kv is None:
+            q, k, v = mx.split(self.qkv(x), (self.sizes[0], self.sizes[0] + self.sizes[1]), axis=-1)
+            q = q.reshape(batch, length, self.heads, self.dim)
+            k = k.reshape(batch, length, self.kv_heads, self.dim)
+            v = v.reshape(batch, length, self.kv_heads, self.dim)
+            if self.q_norm is not None:
+                q, k = self.q_norm(q), self.k_norm(k)
+            if self.rope is not None:
+                q, k = self.rope(q, k, offset)
+            q, k, v = (tensor.transpose(0, 2, 1, 3) for tensor in (q, k, v))
+            if state is not None:
+                k = mx.concatenate((state.keys, k), axis=2)
+                v = mx.concatenate((state.values, v), axis=2)
+        else:
+            q = (x @ self.qkv.weight[:self.sizes[0]].T).reshape(batch, length, self.heads, self.dim)
+            if self.q_norm is not None:
+                q = self.q_norm(q)
+            if self.rope is not None:
+                q, _ = self.rope(q, None, offset)
+            q = q.transpose(0, 2, 1, 3)
+            k, v = shared_kv.keys, shared_kv.values
         mask = None
-        if state is not None:
-            k = mx.concatenate((state.keys, k), axis=2)
-            v = mx.concatenate((state.values, v), axis=2)
-            if length > 1:
-                positions = mx.arange(k.shape[2])
-                mask = positions[None, :] <= positions[offset:, None]
-        cache = AttentionState(k, v) if use_cache else None
+        if offset and length > 1:
+            positions = mx.arange(k.shape[2])
+            mask = positions[None, :] <= positions[offset:, None]
+        cache = AttentionState(k, v) if use_cache and shared_kv is None else None
         y = mx.fast.scaled_dot_product_attention(
             q, k, v, scale=self.dim ** -0.5,
-            mask="causal" if state is None else mask,
+            mask="causal" if offset == 0 else mask,
         )
         y = y.transpose(0, 2, 1, 3).reshape(batch, length, -1)
         if self.gate is not None:
@@ -192,8 +204,12 @@ class DecoderBlock(nn.Module):
         self.mlp_norm = RMSNorm(config.d_model, config.norm_eps)
         self.mlp = SwiGLU(config.d_model, config.d_ff)
 
-    def __call__(self, x, state, offset, use_cache):
-        mixed, cache = self.mixer(self.mixer_norm(x), state, offset, use_cache)
+    def __call__(self, x, state, offset, use_cache, shared_kv=None):
+        args = (self.mixer_norm(x), state, offset, use_cache)
+        if shared_kv is None:
+            mixed, cache = self.mixer(*args)
+        else:
+            mixed, cache = self.mixer(*args, shared_kv=shared_kv)
         x = x + mixed
         return x + self.mlp(self.mlp_norm(x)), cache
 
@@ -205,10 +221,12 @@ class LanguageModel(nn.Module):
         self.embedding = nn.Embedding(config.vocab_size, config.d_model)
         pattern = config.layer_pattern
         self.layers = [DecoderBlock(config, pattern[i % len(pattern)]) for i in range(config.n_layers)]
+        if config.recurrence:
+            self.recur_proj = nn.Linear(2 * config.d_model, config.d_model, bias=False)
         self.norm = RMSNorm(config.d_model, config.norm_eps)
         self.lm_head = nn.Linear(config.d_model, config.vocab_size, bias=False)
 
-    def __call__(self, input_ids, cache=None, use_cache=False):
+    def __call__(self, input_ids, cache=None, use_cache=False, num_iterations=None):
         offset = 0 if cache is None else cache.length
         if input_ids.ndim != 2 or input_ids.shape[1] == 0:
             raise ValueError("Expected nonempty [batch, time] input_ids")
@@ -217,16 +235,12 @@ class LanguageModel(nn.Module):
             raise ValueError("Sequence exceeds max_seq_len")
         if cache is not None:
             use_cache = True
-            if len(cache.layers) != len(self.layers):
-                raise ValueError("Cache layer count mismatch")
-        x = self.embedding(input_ids)
-        states = []
-        for i, layer in enumerate(self.layers):
-            x, state = layer(x, None if cache is None else cache.layers[i], offset, use_cache)
-            if use_cache:
-                states.append(state)
+        x, states, count = run_decoder(
+            self, self.embedding(input_ids), cache, use_cache, num_iterations,
+            mx.concatenate,
+        )
         logits = self.lm_head(self.norm(x))
-        next_cache = ModelCache(length, tuple(states)) if use_cache else None
+        next_cache = ModelCache(length, states, count) if use_cache else None
         return logits, next_cache
 
 

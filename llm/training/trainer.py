@@ -1,6 +1,7 @@
 """Single-device pretraining with restartable optimizer steps."""
 import json
 import math
+import random
 import subprocess
 import time
 from dataclasses import asdict, replace
@@ -89,6 +90,8 @@ def validation_loss(model, x):
 def evaluate(model, data, args, writer, step, loss_fn=validation_loss):
     model.eval()
     generator = torch.Generator().manual_seed(args.seed)
+    r = model.config.recurrence
+    totals = {i: 0.0 for i in range(1, r.max_iterations + 1)} if r else {}
     total = 0.0
     examples = 0
     for _ in range(args.eval_batches):
@@ -98,6 +101,12 @@ def evaluate(model, data, args, writer, step, loss_fn=validation_loss):
             x = data.batch(size, generator, args.device, validation=True)
             with autocast(args):
                 batch_loss = loss_fn(model, x).item()
+                for i in totals:
+                    value = batch_loss if i == r.num_iterations else prediction_loss(
+                        model(x, num_iterations=i).logits, x, 1).item()
+                    if not math.isfinite(value):
+                        raise FloatingPointError(f"Nonfinite validation loss at depth {i}")
+                    totals[i] += value * size
             total += batch_loss * size
             examples += size
             remaining -= size
@@ -105,6 +114,8 @@ def evaluate(model, data, args, writer, step, loss_fn=validation_loss):
     if not math.isfinite(loss):
         raise FloatingPointError("Nonfinite validation loss")
     ppl = math.exp(loss) if loss < 710 else math.inf
+    for i, subtotal in totals.items():
+        writer.add_scalar(f"val/loss_iterations_{i}", subtotal / examples, step)
     writer.add_scalar("val/loss", loss, step)
     writer.add_scalar("val/perplexity", ppl, step)
     print(f"validation {step}: loss {loss:.4f}, perplexity {ppl:.2f}", flush=True)
@@ -126,6 +137,13 @@ def update(model, optimizer, scaler, data, args, step):
         group["lr"] = lr
     # Key sampling to the optimizer update, independent of logging and validation.
     seed = args.seed if args.overfit else args.seed + step
+    options = {}
+    r = model.config.recurrence
+    if r:
+        # Independent of data order, gradient accumulation and overflow retries.
+        depth = random.Random(args.seed + step).choices(
+            range(1, r.max_iterations + 1), weights=(1, 2, 4, 2, 1)[:r.max_iterations])[0]
+        options = dict(num_iterations=depth, checkpoint_core=getattr(args, "checkpoint_core", False))
     for _ in range(16):
         generator = torch.Generator().manual_seed(seed)
         optimizer.zero_grad(set_to_none=True)
@@ -133,7 +151,7 @@ def update(model, optimizer, scaler, data, args, step):
         for _ in range(args.grad_accum):
             x = data.batch(args.batch_size, generator, args.device)
             with autocast(args):
-                loss = model(x, labels=x).loss / args.grad_accum
+                loss = model(x, labels=x, **options).loss / args.grad_accum
             total += loss.detach()
             scaler.scale(loss).backward()
         if not torch.isfinite(total):
@@ -166,6 +184,8 @@ def save_checkpoint(path, step, settings, model, optimizer, scaler, schedule=Non
 def restore(path, settings, model, optimizer, scaler, allow_backend_change=False, extend=False, return_state=False, allow_batch_change=False, allow_seq_len_change=False):
     state = torch.load(path, map_location="cpu", weights_only=True)
     previous = state["settings"]
+    if "recurrence" in settings["model"]:
+        previous = dict(previous, model={"recurrence": None, **previous["model"]})
     if allow_backend_change:
         previous = dict(previous, model=dict(previous["model"], backend=settings["model"]["backend"]))
     if extend:
@@ -191,6 +211,8 @@ def initialize_weights(path, settings, model, allow_backend_change=False):
     """Load exactly the model parameters; never restore optimizer, scaler or RNG."""
     state = torch.load(path, map_location="cpu", weights_only=True, mmap=True)
     previous = state["settings"]["model"]
+    if "recurrence" in settings["model"]:
+        previous = {"recurrence": None, **previous}
     if allow_backend_change:
         previous = dict(previous, backend=settings["model"]["backend"])
     if previous != settings["model"]:
@@ -283,6 +305,9 @@ def train(args):
     print(f"{model.parameter_count():,} parameters | {args.device} {args.precision} | "
           f"{tokens:,} tokens/update | {data.split:,} train, {data.size-data.split:,} validation",
           flush=True)
+    if config.recurrence:
+        depths = [config.effective_layers(i) for i in range(1, config.recurrence.max_iterations + 1)]
+        print(f"Effective layers by effort: {depths}", flush=True)
     if args.device == "cuda":
         torch.cuda.reset_peak_memory_stats()
         properties = torch.cuda.get_device_properties(torch.cuda.current_device())

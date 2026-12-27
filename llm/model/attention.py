@@ -22,27 +22,35 @@ class GatedGQA(nn.Module):
         self.k_norm = RMSNorm(self.dim, eps=config.norm_eps) if a.qk_norm else nn.Identity()
         self.rope = Rotary(self.dim, config.rope_theta) if a.position_encoding == "rope" else None
 
-    def forward(self, x, state, offset, use_cache):
-        q, k, v = (t.unflatten(-1, (-1, self.dim))
-                   for t in self.qkv(x).split(self.sizes, -1))
-        q, k = self.q_norm(q), self.k_norm(k)
-        if self.rope:
-            q, k = self.rope(q, k, offset)
-        q, k, v = (t.transpose(1, 2) for t in (q, k, v))
+    def forward(self, x, state, offset, use_cache, shared_kv=None):
+        if shared_kv is None:
+            q, k, v = (t.unflatten(-1, (-1, self.dim))
+                       for t in self.qkv(x).split(self.sizes, -1))
+            q, k = self.q_norm(q), self.k_norm(k)
+            if self.rope:
+                q, k = self.rope(q, k, offset)
+            q, k, v = (t.transpose(1, 2) for t in (q, k, v))
+            if state is not None:
+                k = torch.cat((state.keys, k), 2)
+                v = torch.cat((state.values, v), 2)
+        else:
+            q = F.linear(x, self.qkv.weight[:self.sizes[0]])
+            q = self.q_norm(q.unflatten(-1, (-1, self.dim)))
+            if self.rope:
+                q, _ = self.rope(q, None, offset)
+            q = q.transpose(1, 2)
+            k, v = shared_kv.keys, shared_kv.values
         mask = None
-        if state is not None:
-            k = torch.cat((state.keys, k), 2)
-            v = torch.cat((state.values, v), 2)
-            # SDPA's default causal mask aligns to the upper left, not the prefix.
-            if x.size(1) > 1:
-                pos = torch.arange(k.size(2), device=x.device)
-                mask = pos[None, :] <= pos[offset:, None]
-        cache = AttentionState(k.contiguous(), v.contiguous()) if use_cache else None
+        # SDPA aligns causal masks to the upper left, so include the prefix explicitly.
+        if offset and x.size(1) > 1:
+            pos = torch.arange(k.size(2), device=x.device)
+            mask = pos[None, :] <= pos[offset:, None]
+        cache = AttentionState(k.contiguous(), v.contiguous()) if use_cache and shared_kv is None else None
         groups = q.size(1) // k.size(1)
         if q.device.type != "cuda" and groups > 1:
             k, v = (t.repeat_interleave(groups, dim=1) for t in (k, v))
         y = F.scaled_dot_product_attention(
-            q, k, v, attn_mask=mask, is_causal=state is None,
+            q, k, v, attn_mask=mask, is_causal=offset == 0,
             enable_gqa=q.size(1) != k.size(1),
         ).transpose(1, 2).flatten(2)
         if self.gate is not None:

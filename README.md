@@ -112,6 +112,39 @@ The v0.1 family includes the following experimental post-training variants:
 Internal stage keys and checkpoint/run paths retain their original names for
 reproducibility; only public model identities and metadata change.
 
+## Looped decoders
+
+Pass `--model configs/model/300m-looped.yaml` or `--model configs/model/2b-looped.yaml`
+to `scripts.train`. Both presets reuse one core with a learned projection of the
+current state and the prelude output. The initial state is the prelude output.
+The 300M preset keeps separate KV caches per iteration. The 2B preset reuses
+each core attention layer's first-pass keys and values. Both keep independent
+DeltaNet memory and convolution history at every depth.
+
+| Effort | Iterations | 300M effective layers | 2B effective layers |
+| --- | ---: | ---: | ---: |
+| Instant or Minimal | 1 | 8 | 16 |
+| Low | 2 | 12 | 24 |
+| Medium (default) | 3 | 16 | 32 |
+| High | 4 | 20 | 40 |
+| Max | 5 | 24 | 48 |
+
+Pretraining samples one depth per optimizer update with probabilities of
+10%, 20%, 40%, 20% and 10%. Use `--checkpoint-core` to trade recomputation for
+lower activation memory. Validation evaluates all five depths on the same
+batches and logs `val/loss_iterations_1` through `val/loss_iterations_5`.
+The main loss and perplexity use the configured default depth.
+
+After exporting a looped checkpoint, choose an effort by name or number.
+
+```bash
+python -m scripts.generate runs/300m-looped/hf --effort high --prompt "Explain gravity"
+python -m scripts.generate runs/300m-looped/hf --iterations 4 --prompt "Explain gravity"
+```
+
+In PyTorch or MLX use `model(input_ids, num_iterations=4)`. Cached calls inherit
+the initial depth. Start a fresh cache to change effort.
+
 ## Export a checkpoint
 
 Training checkpoints keep optimizer state for resume. To write a serving copy with

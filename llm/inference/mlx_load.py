@@ -29,10 +29,10 @@ def read_config(path):
     data = json.loads(Path(path).read_text())
     if data.get("model_type") != MODEL_TYPE:
         raise ValueError(f"Expected model_type {MODEL_TYPE!r} in {path}")
-    missing = CONFIG_FIELDS - data.keys()
+    missing = CONFIG_FIELDS - data.keys() - {"recurrence"}
     if missing:
         raise ValueError(f"Export config is missing {sorted(missing)}")
-    return config_from_mapping({key: data[key] for key in CONFIG_FIELDS})
+    return config_from_mapping({key: data[key] for key in CONFIG_FIELDS if key in data})
 
 
 def converted_weights(path, config: ModelConfig):

@@ -41,6 +41,31 @@ class MlxTests(unittest.TestCase):
         with patch("llm.export.huggingface.copy_tokenizer"):
             export_huggingface(checkpoint, self.export)
 
+    def test_looped_export_and_cached_logits(self):
+        import mlx.core as mx
+        from llm.inference.mlx_load import load_mlx
+        from llm.model import RecurrenceConfig
+
+        ids = torch.randint(128, (1, 7))
+        for share in (False, True):
+            config = replace(self.config, recurrence=RecurrenceConfig(1, 2, 1, share_kv=share),
+                             layer_pattern=("delta_net", "delta_net", "attention", "attention"))
+            reference = LanguageModel(config).eval()
+            path = self.root / f"loop-{share}.pt"
+            torch.save({"step": 1, "settings": {"model": asdict(config)},
+                        "model": reference.state_dict()}, path)
+            output = self.root / f"export-{share}"
+            with patch("llm.export.huggingface.copy_tokenizer"):
+                export_huggingface(path, output)
+            model, _, _ = load_mlx(output)
+            tokens = mx.array(ids.numpy())
+            with torch.no_grad():
+                expected = reference(ids, num_iterations=5).logits.numpy()
+            first, cache = model(tokens[:, :4], use_cache=True, num_iterations=5)
+            rest, _ = model(tokens[:, 4:], cache=cache)
+            actual = np.array(mx.concatenate((first, rest), axis=1))
+            np.testing.assert_allclose(actual, expected, rtol=1e-3, atol=1e-3)
+
     def test_mlx_logits_match_pytorch(self):
         from llm.inference.mlx_load import load_mlx
 

@@ -19,4 +19,4 @@ class Rotary(nn.Module):
             a, b = x.float().chunk(2, dim=-1)
             return torch.cat((a * cos - b * sin, b * cos + a * sin), -1).to(x.dtype)
 
-        return rotate(q), rotate(k)
+        return rotate(q), rotate(k) if k is not None else None
