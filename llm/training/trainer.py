@@ -80,8 +80,13 @@ def generate(model, args):
     return tokenizer.decode(ids[1:])
 
 
+def validation_loss(model, x):
+    # Perplexity measures next-token prediction alone, excluding MTP.
+    return prediction_loss(model(x).logits, x, 1)
+
+
 @torch.inference_mode()
-def evaluate(model, data, args, writer, step):
+def evaluate(model, data, args, writer, step, loss_fn=validation_loss):
     model.eval()
     generator = torch.Generator().manual_seed(args.seed)
     total = 0.0
@@ -92,8 +97,7 @@ def evaluate(model, data, args, writer, step):
             size = min(remaining, args.eval_batch_size or args.batch_size)
             x = data.batch(size, generator, args.device, validation=True)
             with autocast(args):
-                # Perplexity measures next-token prediction alone, excluding MTP.
-                batch_loss = prediction_loss(model(x).logits, x, 1).item()
+                batch_loss = loss_fn(model, x).item()
             total += batch_loss * size
             examples += size
             remaining -= size
@@ -257,6 +261,7 @@ def train(args):
         print(f"Extended schedule from step {start} at lr {start_lr:.6g} to step {args.steps} "
               f"at lr {args.schedule['end_lr']:.6g}", flush=True)
     train_model = torch.compile(model) if args.compile else model
+    eval_loss = torch.compile(validation_loss) if args.compile and args.device == "cuda" else validation_loss
     if args.compile:
         print("torch.compile enabled. Initial steps may take longer while kernels compile.", flush=True)
     end = args.stop_after or args.steps
@@ -313,5 +318,5 @@ def train(args):
             if step % args.save_every == 0 or step == end:
                 save_checkpoint(path, step, settings, model, optimizer, scaler, args.schedule, tokens_seen)
             if step % args.eval_every == 0 or step == end:
-                evaluate(model, data, args, writer, step)
+                evaluate(model, data, args, writer, step, eval_loss)
                 writer.flush()

@@ -73,7 +73,9 @@ class TrainingTests(unittest.TestCase):
         full, micro = Writer(), Writer()
         evaluate(model, data, args, full, 1)
         args.eval_batch_size = 2
-        evaluate(model, data, args, micro, 1)
+        from llm.training.trainer import validation_loss
+        compiled_loss = torch.compile(validation_loss, backend="eager")
+        evaluate(model, data, args, micro, 1, compiled_loss)
         self.assertAlmostEqual(full.values["val/loss"], micro.values["val/loss"], places=5)
 
     def test_schedule(self):
