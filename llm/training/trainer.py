@@ -62,11 +62,19 @@ def autocast(args):
     return torch.autocast(args.device, dtype=dtype[args.precision], enabled=args.precision != "fp32")
 
 
+SAMPLE_PROMPTS = (
+    "The history of mathematics",
+    "After the rain stopped, Maya opened the window and",
+    "A box has 12 red marbles and twice as many blue marbles. How many marbles are in the box?\nSolution:",
+    "Nora is older than Sam, and Sam is older than Lee. Who is youngest?\nAnswer:",
+)
+
+
 @torch.inference_mode()
-def generate(model, args):
+def generate(model, args, prompt):
     tokenizer = get_tokenizer()
     limit = model.config.max_seq_len
-    ids = tokenizer.encode(args.prompt, bos=True, eos=False)[:limit]
+    ids = tokenizer.encode(prompt, bos=True, eos=False)[:limit]
     x = torch.tensor([ids], device=args.device)
     cache = None
     with autocast(args):
@@ -120,7 +128,9 @@ def evaluate(model, data, args, writer, step, loss_fn=validation_loss):
     writer.add_scalar("val/perplexity", ppl, step)
     print(f"validation {step}: loss {loss:.4f}, perplexity {ppl:.2f}", flush=True)
     if args.sample_tokens:
-        sample = generate(model, args)
+        index = max(0, step // args.eval_every - 1) % len(SAMPLE_PROMPTS)
+        prompt = args.prompt if args.prompt is not None else SAMPLE_PROMPTS[index]
+        sample = generate(model, args, prompt)
         print(f"sample: {sample!r}", flush=True)
         writer.add_text("generation", sample, step)
     model.train()

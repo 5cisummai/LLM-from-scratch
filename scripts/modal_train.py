@@ -17,7 +17,7 @@ image = (
 
 
 @app.function(image=image, volumes={"/storage": volume}, timeout=86400, cpu=4, memory=8192)
-def prepare_data(tokens: str):
+def prepare_data(tokens: str, mix: str = "pretrain"):
     import os
     import tempfile
     from pathlib import Path
@@ -29,12 +29,14 @@ def prepare_data(tokens: str):
     from llm.data.prepare import budgets, build
     import yaml
 
-    config = yaml.safe_load(Path("configs/data/pretrain.yaml").read_text())
+    if mix not in {"pretrain", "stage1"}:
+        raise ValueError("Unknown pretraining mix")
+    config = yaml.safe_load(Path(f"configs/data/{mix}.yaml").read_text())
     count = token_count(tokens)
     budgets(config, count)
     parent = Path("/storage/data")
     parent.mkdir(parents=True, exist_ok=True)
-    destination = parent / str(count)
+    destination = parent / (str(count) if mix == "pretrain" else f"{mix}-{count}")
     if (destination / "manifest.json").is_file():
         print(f"Reusing {destination}", flush=True)
         return str(destination)
@@ -60,7 +62,7 @@ def train_model(data_path: str, run_name: str, steps: int, model: str,
 
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}", run_name):
         raise ValueError("run_name must contain only letters, numbers, hyphens or underscores")
-    if model not in {"tiny", "10m", "200m", "300m", "1b", "2b", "3b", "4b"}:
+    if model not in {"tiny", "10m", "200m", "300m", "300m-looped", "1b", "2b", "3b", "4b"}:
         raise ValueError("Unknown model preset")
     os.chdir("/root/project")
     sys.path.insert(0, "/root/project")
@@ -76,6 +78,8 @@ def train_model(data_path: str, run_name: str, steps: int, model: str,
         args_list.extend(["--stop-after", str(stop_after)])
     if compile_model:
         args_list.append("--compile")
+    if model == "300m-looped":
+        args_list.append("--checkpoint-core")
     if resume:
         args_list.append("--resume")
     if init_from:
@@ -98,14 +102,20 @@ def train_model(data_path: str, run_name: str, steps: int, model: str,
 
 
 @app.local_entrypoint()
+def prepare_stage1(tokens: str = "100M"):
+    print(prepare_data.remote(tokens, "stage1"))
+
+
+@app.local_entrypoint()
 def main(tokens: str = "1M", run_name: str = "first-run", steps: int = 100,
          model: str = "tiny", batch_size: int = 2, seq_len: int = 64,
          gpu: str = "L40S", compile_model: bool = True, resume: bool = False,
-         hf_secret: str = "", stop_after: int = 0, save_every: int = 2000, extend: bool = False):
+         hf_secret: str = "", stop_after: int = 0, save_every: int = 2000, extend: bool = False,
+         mix: str = "pretrain"):
     if gpu not in {"L4", "L40S", "A100-40GB", "A100-80GB", "H100", "RTX-PRO-6000"}:
         raise ValueError("Unsupported GPU. Select L4, L40S, A100-40GB, A100-80GB, H100 or RTX-PRO-6000")
     secrets = [modal.Secret.from_name(hf_secret, required_keys=["HF_TOKEN"])] if hf_secret else []
-    data = prepare_data.with_options(secrets=secrets).remote(tokens)
+    data = prepare_data.with_options(secrets=secrets).remote(tokens, mix)
     # With `modal run --detach`, the final triggered function survives a local
     # disconnect. Invoke training directly so no remote parent can cancel it.
     train_model.with_options(gpu=gpu, secrets=secrets).remote(

@@ -30,7 +30,7 @@ def parser():
     p.add_argument("--eval-batch-size", type=int, help="Maximum validation microbatch size")
     p.add_argument("--eval-batches", type=int, default=4)
     p.add_argument("--save-every", type=int, default=25)
-    p.add_argument("--prompt", default="The history of mathematics")
+    p.add_argument("--prompt", help="Use a single prompt for validation samples instead of rotating defaults")
     p.add_argument("--sample-tokens", type=int, default=24, help="Zero disables generation")
     p.add_argument("--checkpoint-core", action="store_true", help="Recompute core blocks during backward")
     p.add_argument("--overfit", action="store_true", help="Reuse the first effective batch")

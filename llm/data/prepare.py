@@ -40,6 +40,9 @@ def documents(source, seed):
     fs = HfFileSystem()
     column = source.get("column", "text")
     columns = [column]
+    stackexchange = source.get("format") == "stackexchange"
+    if stackexchange:
+        columns = ["Title", "Body", "Answers"]
     if "licenses" in source:
         columns.extend(["license", "repo_name", "path"])
     for path in paths:
@@ -49,6 +52,11 @@ def documents(source, seed):
             batches = parquet.iter_batches(source.get("batch_size", 128), columns=columns)
             for batch in batches:
                 for row in batch.to_pylist():
+                    if stackexchange:
+                        answer = next((a for a in row["Answers"] or [] if a.get("IsAccepted") and a.get("Body")), None)
+                        if answer and row["Body"]:
+                            yield f"{row['Title'] or ''}\n\n{row['Body']}\n\n{answer['Body']}", {}
+                        continue
                     yield row.pop(column), row
 
 
