@@ -12,7 +12,7 @@ Authenticate locally with `modal token new` and select the intended workspace.
 Check it with `modal profile list` and `modal token info`. From the repository root:
 
 ```bash
-modal run --detach scripts/modal_train.py
+modal run --detach scripts/modal_train.py::main
 ```
 
 The first run builds an image and streams the 1M-token corpus on a CPU. Once
@@ -22,13 +22,20 @@ every 2,000 steps by default and at completion. A stopped run resumes from its m
 committed checkpoint. A killed container can lose any uncommitted progress.
 No two runs should write to the same run name concurrently.
 
-Choose a unique run name and settings. The following paid example uses the
-212M-parameter `200m` preset.
+## Try the 300M looped decoder
+
+This paid smoke test prepares 1M Stage 1 tokens and runs 100 updates on one L40S.
+Choose a unique run name for each new experiment.
 
 ```bash
-modal run --detach scripts/modal_train.py --run-name experiment-01 --model 200m \
-  --tokens 1M --steps 10000 --batch-size 8 --seq-len 64 --gpu L40S
+modal run --detach scripts/modal_train.py::main --run-name experiment-01 \
+  --model 300m-looped --mix stage1 --tokens 1M --steps 100 \
+  --batch-size 2 --seq-len 64 --gpu L40S
 ```
+
+The launcher enables `--checkpoint-core` automatically for `300m-looped`.
+The data mix defaults to `pretrain` even for looped models. Modal stores
+Stage 1 corpora separately so both mixes can use the same token count.
 
 For an interrupted run, use the same settings plus `--resume`. The step target
 and training settings must match. Model checkpoints, logs and the data manifest
@@ -61,7 +68,7 @@ change the processing target or guarantee faster streaming.
 Example requested configuration:
 
 ```bash
-modal run --detach scripts/modal_train.py --run-name 200m-1b-42k \
+modal run --detach scripts/modal_train.py::main --run-name 200m-1b-42k \
   --model 200m --tokens 1B --steps 42000 --batch-size 48 --seq-len 512 \
   --gpu L40S --hf-secret huggingface-secret --save-every 2000
 ```

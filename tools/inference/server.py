@@ -14,7 +14,7 @@ from llm.tokenizer import get_tokenizer
 
 SFT_MODEL = ROOT / 'runs/sft-v1/epoch-2'
 parser = argparse.ArgumentParser()
-parser.add_argument('model', nargs='?', type=Path, default=ROOT / 'runs/distill-v1/hf')
+parser.add_argument('model', nargs='?', type=Path, default=ROOT / 'runs/midtrain-balanced-58k-b32-s1024/hf')
 parser.add_argument('--port', type=int, default=8765)
 args = parser.parse_args()
 if not (args.model / 'config.json').is_file() or not (args.model / 'model.safetensors').is_file():
